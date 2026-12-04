@@ -32,6 +32,8 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -63,6 +65,11 @@ public class LauncherActivity extends Activity {
             "0.75x  (720 x 408)", "1x  (960 x 544, Vita native)", "1.5x  (1440 x 816)", "2x  (1920 x 1088, default)", "3x  (2880 x 1632)"};
 
     private SharedPreferences prefs;
+    private static final int REQ_DRIVER_ZIP = 76;
+    private static final String SYSTEM_DRIVER = "System driver";
+    private Button play, chooseDriver, importDriver, fetchDriver;
+    private TextView driverStatus;
+    private Thread driverWorker;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -109,7 +116,7 @@ public class LauncherActivity extends Activity {
         sub.setPadding(0, 0, 0, dp(12));
         col.addView(sub);
 
-        Button play = new Button(this);
+        play = new Button(this);
         play.setText("Play");
         play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         play.setAllCaps(false);
@@ -124,15 +131,25 @@ public class LauncherActivity extends Activity {
         RadioGroup rate = new RadioGroup(this);
         rate.setOrientation(RadioGroup.VERTICAL);
         RadioButton r30 = radio("30 fps (stock)", 30);
-        RadioButton r60 = radio("60 fps (patched game code)", 60);
-        RadioButton r120 = radio("120 fps (experimental, needs a 120 Hz display)", 120);
+        RadioButton r60 = optionalRate("60 fps (patched game code)", 60);
+        RadioButton r120 = optionalRate("120 fps (experimental, needs a 120 Hz display)", 120);
         rate.addView(r30);
         rate.addView(r60);
         rate.addView(r120);
-        int rcur = prefs.getInt(P_RATE, 30);
+        int rcur = selectedFrameRate();
         rate.check(rcur == 120 ? r120.getId() : rcur == 60 ? r60.getId() : r30.getId());
         rate.setOnCheckedChangeListener((g, id) -> prefs.edit().putInt(P_RATE, id == r120.getId() ? 120 : id == r60.getId() ? 60 : 30).apply());
         col.addView(rate);
+
+        if (GpuDrivers.supportsCustomDrivers(this)) {
+            col.addView(section("GPU driver"));
+            driverStatus = label("", 14, fg);
+            col.addView(driverStatus);
+            chooseDriver = driverButton(col, "Choose GPU driver", this::showDriverChooser);
+            importDriver = driverButton(col, "Import driver ZIP", () -> openPicker(REQ_DRIVER_ZIP));
+            fetchDriver = driverButton(col, "Fetch Turnip v27 R2", this::confirmTurnipFetch);
+            refreshDriverSection();
+        }
 
         // --- resolution
         col.addView(section("Internal resolution"));
@@ -423,6 +440,141 @@ public class LauncherActivity extends Activity {
         return s;
     }
 
+    private boolean hasFrameRate(int fps) {
+        return new File(getApplicationInfo().nativeLibraryDir, "libgravityport" + fps + ".so").isFile();
+    }
+
+    private int selectedFrameRate() {
+        int fps = prefs.getInt(P_RATE, 30);
+        if ((fps == 60 || fps == 120) && hasFrameRate(fps)) {
+            return fps;
+        }
+        if (fps != 30) {
+            prefs.edit().putInt(P_RATE, 30).apply();
+        }
+        return 30;
+    }
+
+    private RadioButton optionalRate(String text, int fps) {
+        boolean available = hasFrameRate(fps);
+        RadioButton button = radio(available ? text : text + " (not installed in this build)", fps);
+        button.setEnabled(available);
+        return button;
+    }
+
+    private GpuDrivers.Driver selectedDriver() {
+        String id = prefs.getString(MainActivity.EXTRA_GPU_DRIVER_ID, "");
+        if (id.isEmpty()) {
+            return null;
+        }
+        GpuDrivers.Driver driver = GpuDrivers.find(this, id);
+        if (driver == null) {
+            selectDriver(null);
+        }
+        return driver;
+    }
+
+    private void selectDriver(GpuDrivers.Driver driver) {
+        prefs.edit().putString(MainActivity.EXTRA_GPU_DRIVER_ID, driver == null ? "" : driver.id).apply();
+    }
+
+    private Button driverButton(LinearLayout col, String title, Runnable action) {
+        Button button = new Button(this);
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setOnClickListener(v -> action.run());
+        col.addView(button);
+        return button;
+    }
+
+    private void refreshDriverSection() {
+        boolean busy = driverWorker != null;
+        GpuDrivers.Driver driver = busy ? null : selectedDriver();
+        driverStatus.setText(busy ? "Installing GPU driver…" : driver == null ? SYSTEM_DRIVER : driver.label());
+        play.setEnabled(!busy);
+        chooseDriver.setEnabled(!busy);
+        importDriver.setEnabled(!busy);
+        fetchDriver.setEnabled(!busy);
+    }
+
+    private void showDriverChooser() {
+        GpuDrivers.Driver current = selectedDriver();
+        List<GpuDrivers.Driver> drivers = GpuDrivers.list(this);
+        String[] labels = new String[drivers.size() + 1];
+        labels[0] = SYSTEM_DRIVER;
+        int checked = 0;
+        for (int i = 0; i < drivers.size(); i++) {
+            GpuDrivers.Driver driver = drivers.get(i);
+            labels[i + 1] = driver.label();
+            if (current != null && driver.id.equals(current.id)) {
+                checked = i + 1;
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("Choose GPU driver")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    selectDriver(which == 0 ? null : drivers.get(which - 1));
+                    refreshDriverSection();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void confirmTurnipFetch() {
+        new AlertDialog.Builder(this).setTitle("Fetch Turnip v27 R2")
+                .setMessage("Download StevenMXZ's Turnip v27 R2 from GitHub? The ZIP contains native GPU driver code that Gravity Rush will use on the next Play.")
+                .setPositiveButton("Fetch", (dialog, which) -> installDriver(null))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void installDriver(Uri source) {
+        if (driverWorker != null || driverStatus == null) {
+            return;
+        }
+        driverWorker = new Thread(() -> {
+            GpuDrivers.Driver driver = null;
+            String error = null;
+            try {
+                if (source == null) {
+                    driver = GpuDrivers.fetchTurnipR2(getApplicationContext());
+                } else {
+                    try (InputStream in = getContentResolver().openInputStream(source)) {
+                        if (in == null) {
+                            throw new IOException("The document provider could not open the ZIP.");
+                        }
+                        driver = GpuDrivers.install(getApplicationContext(), in);
+                    }
+                }
+            } catch (IOException | SecurityException e) {
+                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            GpuDrivers.Driver installed = driver;
+            String message = error;
+            runOnUiThread(() -> {
+                driverWorker = null;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (message == null) {
+                    selectDriver(installed);
+                }
+                refreshDriverSection();
+                if (message != null) {
+                    showMessage("Could not install GPU driver", message);
+                }
+            });
+        }, "gr-driver-install");
+        refreshDriverSection();
+        driverWorker.start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (driverWorker != null) {
+            driverWorker.interrupt();
+        }
+        super.onDestroy();
+    }
+
     private void writeSettingsFile() {
         File dir = getExternalFilesDir(null);
         if (dir == null) {
@@ -439,7 +591,7 @@ public class LauncherActivity extends Activity {
         if (!asp.isEmpty()) {
             sb.append("GR_ASPECT=").append(asp).append('\n');
         }
-        sb.append("GR_FRAMERATE=").append(prefs.getInt(P_RATE, 30)).append('\n');
+        sb.append("GR_FRAMERATE=").append(selectedFrameRate()).append('\n');
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
         }
@@ -564,6 +716,10 @@ public class LauncherActivity extends Activity {
             return;
         }
         Uri u = data.getData();
+        if (req == REQ_DRIVER_ZIP) {
+            installDriver(u);
+            return;
+        }
         if (req == REQ_SAVE_TREE || req == REQ_SAVE_ZIP || req == REQ_SAVE_OUT) {
             runSaveTransfer(req, u);
             return;
@@ -770,10 +926,16 @@ public class LauncherActivity extends Activity {
     }
 
     private void startGame() {
-        int rate = prefs.getInt(P_RATE, 30);
+        int rate = selectedFrameRate();
         Class<?> cls = rate == 120 ? Game120Activity.class : rate == 60 ? Game60Activity.class : Game30Activity.class;
         Intent i = new Intent(this, cls);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (GpuDrivers.supportsCustomDrivers(this)) {
+            GpuDrivers.Driver driver = selectedDriver();
+            if (driver != null) {
+                i.putExtra(MainActivity.EXTRA_GPU_DRIVER_ID, driver.id);
+            }
+        }
         startActivity(i);
         finish();
     }

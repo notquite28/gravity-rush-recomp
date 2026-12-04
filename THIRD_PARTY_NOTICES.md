@@ -32,6 +32,8 @@ under GPLv2-or-later.
 | Android NDK (`android_native_app_glue`) | Android Open Source Project | Apache-2.0 |
 | androidx.core 1.15.0 | Google / AOSP | Apache-2.0 |
 | Unicorn (test harness only, `recomp/test/`) | https://www.unicorn-engine.org | GPL-2.0-only (used as an external test dependency, not distributed) |
+| libadrenotools (Android arm64) | https://github.com/bylaws/libadrenotools/tree/8fae8ce254dfc1344527e05301e43f37dea2df80 | BSD-2-Clause (APK asset `adrenotools-LICENSE.txt`) |
+| liblinkernsbypass (Android arm64) | https://github.com/bylaws/liblinkernsbypass/tree/aa3975893d83ef1bc84c321ec60c65fbf1287887 | BSD-2-Clause (same APK asset) |
 
 ## Derived data and attribution
 

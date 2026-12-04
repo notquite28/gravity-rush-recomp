@@ -41,6 +41,21 @@ import java.io.File;
 public class MainActivity extends NativeActivity {
 
     private static final String LOG_FILE_NAME = "gravityport.log";
+    static final String EXTRA_GPU_DRIVER_ID = "gpu_driver_id";
+
+    // Called by the native game thread, not by the launcher.
+    private String[] gpuDriverLoadSpec() {
+        String id = getIntent().getStringExtra(EXTRA_GPU_DRIVER_ID);
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        GpuDrivers.Driver driver = GpuDrivers.supportsCustomDrivers(this) ? GpuDrivers.find(this, id) : null;
+        if (driver == null) {
+            return new String[] {id};
+        }
+        String directory = GpuDrivers.directory(this, driver.id).getAbsolutePath() + File.separator;
+        return new String[] {driver.id, getApplicationInfo().nativeLibraryDir, directory, driver.libraryName};
+    }
 
     private PopupWindow shareOverlayPopup;
     private PopupWindow fpsPopup;

@@ -130,11 +130,17 @@ Requirements: Android SDK + NDK 27.0.12077973, CMake 3.31, JDK 21.
 Install the APK, then import your game from the launcher (or push your data with `adb`, see `meta/android_build.md`,
 which also lists the settings and debug switches).
 
+The launcher offers a frame rate only when its game library is installed. Arm64
+builds with driver support can use the System driver, import a trusted driver ZIP,
+or fetch the pinned Turnip v27 R2 ZIP from GitHub. The choice applies on the next
+Play and doesn't change the system driver or game saves.
+
 ### Tagged Android builds on GitHub
 
-The workflow builds the stock 30 fps `arm64-v8a` APK on a GitHub-hosted runner when
-you push an `android-v*` tag. You can also run **Android arm64 APK** manually from
-the Actions tab. It uploads only an encrypted APK. On a public fork the encrypted
+The workflow builds the `arm64-v8a` APK with stock 30 fps and patched 60 fps modes
+on a GitHub-hosted runner when you push an `android-v*` tag. You can also run
+**Android arm64 APK** manually from the Actions tab. It uploads only an encrypted APK.
+On a public fork the encrypted
 artifact is public; only the holder of the matching `age` identity can decrypt it.
 
 1. Make a private input directory with these files at its root:

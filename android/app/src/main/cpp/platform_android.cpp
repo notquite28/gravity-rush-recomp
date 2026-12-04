@@ -1,6 +1,11 @@
 #include "platform.h"
 #include "gr_log.h"
 
+#ifdef GR_HAVE_ADRENOTOOLS
+#include <adrenotools/driver.h>
+#include <string>
+#endif
+
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/looper.h>
@@ -316,7 +321,40 @@ bool path_exists(const char *path) {
     return stat(path, &st) == 0;
 }
 
-void resolve_external_files_dir(ANativeActivity *activity) {
+#ifdef GR_HAVE_ADRENOTOOLS
+struct DriverLoadSpec {
+    std::string id, hook_dir, driver_dir, library;
+};
+DriverLoadSpec g_driver_spec;
+
+void resolve_driver_spec(JNIEnv *env, jobject activity, jclass concrete_class) {
+    jclass base_class = env->GetSuperclass(concrete_class); // MainActivity declares the private method.
+    if (!base_class) return;
+    jmethodID get_spec = env->GetMethodID(base_class, "gpuDriverLoadSpec", "()[Ljava/lang/String;");
+    env->DeleteLocalRef(base_class);
+    if (!get_spec) return;
+    auto spec = static_cast<jobjectArray>(env->CallObjectMethod(activity, get_spec));
+    if (!spec) return;
+    const jsize count = env->GetArrayLength(spec);
+    std::string *const fields[] = {&g_driver_spec.id, &g_driver_spec.hook_dir,
+                                   &g_driver_spec.driver_dir, &g_driver_spec.library};
+    if (count == 1 || count == 4) {
+        for (jsize i = 0; i < count && !env->ExceptionCheck(); ++i) {
+            auto str = static_cast<jstring>(env->GetObjectArrayElement(spec, i));
+            if (!str) break;
+            const char *utf = env->GetStringUTFChars(str, nullptr);
+            if (utf) {
+                *fields[i] = utf;
+                env->ReleaseStringUTFChars(str, utf);
+            }
+            env->DeleteLocalRef(str);
+        }
+    }
+    env->DeleteLocalRef(spec);
+}
+#endif
+
+void resolve_activity_paths(ANativeActivity *activity) {
     if (!activity || !activity->vm || !activity->clazz) return;
 
     JNIEnv *env = nullptr;
@@ -351,6 +389,10 @@ void resolve_external_files_dir(ANativeActivity *activity) {
             env->DeleteLocalRef(file_obj);
         }
     }
+#ifdef GR_HAVE_ADRENOTOOLS
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    resolve_driver_spec(env, activity->clazz, act_cls);
+#endif
     env->DeleteLocalRef(act_cls);
 
     if (env->ExceptionCheck()) {
@@ -589,7 +631,7 @@ void gr_platform_init(struct android_app *app, int sensor_looper_id) {
     g_snap.motion_epoch = g_motion_epoch;
     pthread_mutex_unlock(&g_input_lock);
 
-    resolve_external_files_dir(app->activity);
+    resolve_activity_paths(app->activity);
     if (g_ext_files_dir[0] == '\0') {
         snprintf(g_ext_files_dir, sizeof(g_ext_files_dir),
                  "/sdcard/Android/data/com.gravityport.app/files");
@@ -641,6 +683,9 @@ void gr_platform_init(struct android_app *app, int sensor_looper_id) {
             fclose(ef);
         }
     }
+#ifdef GR_HAVE_ADRENOTOOLS
+    if (!g_driver_spec.id.empty()) unsetenv("GXM_OWN_LOADER");
+#endif
     /* tester-trial defaults (gr_settings.txt / gr_env.txt above win) */
     setenv("GXM_RENDER_AREA", "1", 0);
     g_stick_mult = std::clamp(env_float("GR_STICK_MULT", 1.4f), 0.5f, 3.0f);
@@ -1260,7 +1305,7 @@ const char *const *plat_vk_instance_extensions(uint32_t *count) {
  * the Android loader reports currentTransform = ROTATE_90/270 and a rotated extent; we interpose
  * vkGetPhysicalDeviceSurfaceCapabilitiesKHR so the renderer sees IDENTITY + the landscape extent
  * (the compositor then rotates; on Adreno that is done by the display controller). */
-static PFN_vkGetInstanceProcAddr g_real_gipa = nullptr;
+static PFN_vkGetInstanceProcAddr real_gipa();
 static PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR g_real_caps = nullptr;
 
 static VKAPI_ATTR VkResult VKAPI_CALL wrap_surface_caps(VkPhysicalDevice pd, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR *c) {
@@ -1311,7 +1356,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL wrap_gdpa(VkDevice dev, const ch
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL wrap_gipa(VkInstance inst, const char *name) {
-    PFN_vkVoidFunction f = g_real_gipa(inst, name);
+    PFN_vkVoidFunction f = real_gipa()(inst, name);
     if (f && !strcmp(name, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) {
         g_real_caps = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(f);
         return reinterpret_cast<PFN_vkVoidFunction>(wrap_surface_caps);
@@ -1324,12 +1369,41 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL wrap_gipa(VkInstance inst, const
 }
 
 static PFN_vkGetInstanceProcAddr real_gipa() {
-    if (!g_real_gipa) {
-        void *lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
-        if (lib) g_real_gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
-        if (!g_real_gipa) gr_log(GR_LOG_ERROR, "libvulkan.so / vkGetInstanceProcAddr not available");
-    }
-    return g_real_gipa;
+    static const auto gipa = []() -> PFN_vkGetInstanceProcAddr {
+        constexpr int mode = RTLD_NOW | RTLD_LOCAL;
+#ifdef GR_HAVE_ADRENOTOOLS
+        const auto &spec = g_driver_spec;
+        if (!spec.id.empty()) {
+            const char *failure = "installed package or required hooks unavailable";
+            if (!spec.hook_dir.empty() && !spec.driver_dir.empty() && !spec.library.empty()) {
+                void *custom = adrenotools_open_libvulkan(mode, ADRENOTOOLS_DRIVER_CUSTOM, nullptr,
+                    spec.hook_dir.c_str(), spec.driver_dir.c_str(), spec.library.c_str(), nullptr, nullptr);
+                if (custom) {
+                    auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(custom, "vkGetInstanceProcAddr"));
+                    if (proc) {
+                        gr_log(GR_LOG_INFO, "Opened requested custom Vulkan loader (GPU driver ID %s)", spec.id.c_str());
+                        return proc;
+                    }
+                    dlclose(custom);
+                    failure = "custom loader did not export vkGetInstanceProcAddr";
+                } else {
+                    failure = "adrenotools_open_libvulkan failed";
+                }
+            }
+            gr_log(GR_LOG_ERROR, "Could not open custom Vulkan loader (GPU driver ID %s): %s", spec.id.c_str(), failure);
+            gr_platform_toast("Could not load selected GPU driver; using System driver");
+        }
+#endif
+        void *lib = dlopen("libvulkan.so", mode);
+        auto proc = lib ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr")) : nullptr;
+        if (proc) {
+            gr_log(GR_LOG_INFO, "Opened System Vulkan loader");
+        } else {
+            gr_log(GR_LOG_ERROR, "libvulkan.so / vkGetInstanceProcAddr not available");
+        }
+        return proc;
+    }();
+    return gipa;
 }
 
 void *plat_vk_get_instance_proc_addr(void) {

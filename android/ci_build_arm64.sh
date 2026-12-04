@@ -38,7 +38,12 @@ install -m 600 "$inputs/keys_private.h" "$importer/keys_private.h"
 cp "$inputs"/meta/*.json meta/
 
 build_step 'Recompiling stock 30 fps game code' python recomp/main.py --elf "$inputs/eboot.bin.elf"
-[[ -s gen/func_table.c ]] || fail 'Recompiler did not generate the game function table.'
+build_step 'Verifying 60 fps patches' python tools/patches60.py --only-60 --elf "$inputs/eboot.bin.elf"
+build_step 'Recompiling stage-2 60 fps game code' python recomp/main.py --elf "$inputs/eboot.bin.elf" \
+    --patches meta/patches_60fps.json --stage 2 --out gen60s2
+for table in gen/func_table.c gen60s2/func_table.c; do
+    [[ -s "$table" ]] || fail "Recompiler did not generate $table."
+done
 (
     cd shadertool
     # The verified PCSA00011 01.01 ELF contains the entire shader corpus.
@@ -59,7 +64,7 @@ cp shadertool/out/*.spv shadertool/out/*.json "$assets/shaders/"
 cp meta/functions.json "$assets/meta/"
 (
     cd android
-    build_step 'Building arm64-v8a APK' bash ./gradlew --no-daemon assembleDebug -Pabis=arm64-v8a
+    build_step 'Building arm64-v8a APK' bash ./gradlew --no-daemon assembleDebug -Pabis=arm64-v8a -Pbuild60=true
 )
 
 apk=android/app/build/outputs/apk/debug/app-debug.apk
@@ -71,11 +76,20 @@ from zipfile import ZipFile
 
 with ZipFile(sys.argv[1]) as apk:
     names = set(apk.namelist())
-    required = {'lib/arm64-v8a/libgravityport.so', 'lib/arm64-v8a/libgrimport.so',
-                'assets/shaders/manifest.json'}
+    abi = 'lib/arm64-v8a/'
+    required = {abi + lib for lib in ('libgravityport.so', 'libgravityport60.so', 'libgrimport.so',
+                'libhook_impl.so', 'libmain_hook.so')}
+    required.update({'assets/shaders/manifest.json', 'assets/adrenotools-LICENSE.txt'})
     missing = required - names
     if missing:
         raise SystemExit(f'APK is missing required files: {", ".join(sorted(missing))}')
+    stock = apk.getinfo(abi + 'libgravityport.so')
+    patched = apk.getinfo(abi + 'libgravityport60.so')
+    if (stock.CRC, stock.file_size) == (patched.CRC, patched.file_size):
+        with apk.open(stock) as a, apk.open(patched) as b:
+            while (chunk := a.read(1 << 20)) == b.read(1 << 20):
+                if not chunk:
+                    raise SystemExit('APK contains identical stock and 60 fps game libraries.')
     manifest = json.loads(apk.read('assets/shaders/manifest.json'))
     shaders = sum(name.startswith('assets/shaders/') and name.endswith('.spv') for name in names)
     if shaders != manifest['count']:

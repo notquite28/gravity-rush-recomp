@@ -25,7 +25,8 @@ android {
                 cmake {
                     cppFlags '-std=c++17'
                     arguments '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
-                            "-DGR_GEN_DIR=${project.findProperty('genDir') ?: 'gen'}"   // -PgenDir=gen60 | gen60s2
+                            "-DGR_GEN_DIR=${project.findProperty('genDir') ?: 'gen'}",
+                            "-DGR_ANDROID_BUILD_60=${project.findProperty('build60') == 'true' ? 'ON' : 'OFF'}"
                 }
             }
         }
@@ -63,7 +64,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true   // libs are compressed in the APK (three libs: 30, 60, 120 fps) and extracted at install
+            useLegacyPackaging = true   // custom driver hooks need files in nativeLibraryDir
         }
     }
 }

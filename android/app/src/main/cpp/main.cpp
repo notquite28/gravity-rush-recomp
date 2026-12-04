@@ -20,15 +20,15 @@ void android_main(struct android_app *app) {
 
     gr_platform_init(app, /*sensor looper id*/ 4);
     gr_crash_install();   /* covers startup; the runtime installs its own guest-aware handler in rt_boot */
-    gr_log(GR_LOG_INFO, "Gravity Rush native port, Android (ABI=%s)",
+    gr_log(GR_LOG_INFO, "Gravity Rush native port, Android (ABI=%s, fps=%d)",
 #if defined(__aarch64__)
-           "arm64-v8a"
+           "arm64-v8a",
 #elif defined(__x86_64__)
-           "x86_64"
+           "x86_64",
 #else
-           "unknown"
+           "unknown",
 #endif
-    );
+           GR_GAME_BUILD_FPS);
 
     if (!gr_platform_has_game_data()) {
         gr_platform_toast("Gravity Rush: game not imported yet - open the launcher and import the .pkg");

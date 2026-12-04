@@ -12,6 +12,7 @@ Writes:
 Never modifies eboot.bin.elf or any other file.
 """
 
+import argparse
 import bisect
 import collections
 import json
@@ -778,7 +779,11 @@ def build_120(patches, rejected, elf, md_thumb, md_arm, excluded_3d08):
 
 
 def main():
-    elf = ElfImage(EBOOT_ELF)
+    parser = argparse.ArgumentParser(description="Build and verify the frame-rate patches.")
+    parser.add_argument("--elf", default=EBOOT_ELF, help="Path to the decrypted game ELF")
+    parser.add_argument("--only-60", action="store_true", help="Skip the experimental 120 fps patch set")
+    args = parser.parse_args()
+    elf = ElfImage(args.elf)
     entries, excluded_3d08 = parse_timing_md(TIMING_MD)
     entries += extra_entries(elf)
 
@@ -936,6 +941,11 @@ def main():
         print("Rejected entries:")
         for r in rejected:
             print(f"  [{r['id']}] {r['addr']}: {r['reason']}")
+
+    if args.only_60:
+        if rejected:
+            sys.exit(1)
+        return
 
     # ---- 120 fps experimental variant -------------------------------------------------------------
     p120, r120 = build_120(patches, rejected, elf, md_thumb, md_arm, excluded_3d08)

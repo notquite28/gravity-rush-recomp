@@ -404,6 +404,15 @@ static bool create_device() {
     V.have_clip_distance = f.shaderClipDistance; V.have_fill_nonsolid = f.fillModeNonSolid;
     uint32_t en = 0; vkEnumerateDeviceExtensionProperties(V.phys, nullptr, &en, nullptr);
     std::vector<VkExtensionProperties> exts(en); vkEnumerateDeviceExtensionProperties(V.phys, nullptr, &en, exts.data());
+    if (vkGetPhysicalDeviceProperties2 &&
+        (V.props.apiVersion >= VK_API_VERSION_1_2 || std::any_of(exts.begin(), exts.end(), [](const auto &ext) {
+            return !strcmp(ext.extensionName, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+        }))) {
+        VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+        VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver };
+        vkGetPhysicalDeviceProperties2(V.phys, &props);
+        GXM_LOGI("Vulkan driver: %s (id=%d), %s", driver.driverName, (int)driver.driverID, driver.driverInfo);
+    }
     std::vector<const char *> dev_exts = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
     for (auto &x : exts) if (!strcmp(x.extensionName, "VK_KHR_sampler_mirror_clamp_to_edge")) { dev_exts.push_back("VK_KHR_sampler_mirror_clamp_to_edge"); V.have_mirror_clamp = true; }
     for (auto &x : exts) if (!strcmp(x.extensionName, "VK_KHR_image_format_list")) { dev_exts.push_back("VK_KHR_image_format_list"); V.have_fmt_list = true; }   /* lets tilers keep compression for the sRGB-view (mutable) targets */
@@ -435,6 +444,16 @@ static bool create_device() {
     volkLoadDevice(V.dev);
     vkGetDeviceQueue(V.dev, V.qfam, 0, &V.queue);
     return true;
+}
+
+static bool compatible_pipeline_cache(const std::vector<uint8_t> &blob, const VkPhysicalDeviceProperties &props) {
+    VkPipelineCacheHeaderVersionOne header;
+    if (blob.size() < sizeof(header)) return false;
+    memcpy(&header, blob.data(), sizeof(header));
+    return header.headerSize == sizeof(header) &&
+           header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+           header.vendorID == props.vendorID && header.deviceID == props.deviceID &&
+           memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
 }
 
 static void create_layouts_and_ring() {
@@ -476,6 +495,10 @@ static void create_layouts_and_ring() {
         V.pcache_path = std::string(dr) + "/pipeline_cache.bin";
         FILE *f = fopen(V.pcache_path.c_str(), "rb");
         if (f) { fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET); if (sz > 0) { blob.resize((size_t)sz); if (fread(blob.data(), 1, blob.size(), f) != blob.size()) blob.clear(); } fclose(f); }
+    }
+    if (!blob.empty() && !compatible_pipeline_cache(blob, V.props)) {
+        GXM_LOGI("Ignoring pipeline cache for an incompatible Vulkan driver");
+        blob.clear();
     }
     VkPipelineCacheCreateInfo pci{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO }; pci.initialDataSize = blob.size(); pci.pInitialData = blob.empty() ? nullptr : blob.data();
     if (vkCreatePipelineCache(V.dev, &pci, nullptr, &V.pcache) != VK_SUCCESS) { pci.initialDataSize = 0; pci.pInitialData = nullptr; vkCreatePipelineCache(V.dev, &pci, nullptr, &V.pcache); }

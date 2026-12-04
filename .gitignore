@@ -90,7 +90,8 @@ meta/human_test_request.md
 meta/_*.log
 android/logs/
 android/jnilibs*/
-android/app/src/main/assets/
+android/app/src/main/assets/*
+!android/app/src/main/assets/adrenotools-LICENSE.txt
 *.mp4
 *.zip
 skiprun*/
