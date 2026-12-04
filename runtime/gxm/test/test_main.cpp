@@ -299,6 +299,25 @@ int main(int argc, char **argv) {
         call(g_c, "sceGxmSetVertexProgram", { ctx, vprog }); CHECK(call(g_c, "sceGxmSetVertexStream", { ctx, 0, vbuf }));
     };
 
+    /* A 128x128 MSAA draw with no downscale writes samples across a 256x256 surface. */
+    w16(rtp2 + 4, 128); w16(rtp2 + 6, 128); w16(rtp2 + 10, GXM_MULTISAMPLE_4X);
+    CHECK(call(g_c, "sceGxmCreateRenderTarget", { rtp2, rtout }));
+    uint32_t msaa_rt = r32(rtout);
+    scene(msaa_rt, offsurf, 0, 0, 0);
+    g_c.vfp.f[0] = g_c.vfp.f[1] = g_c.vfp.f[2] = 64.0f;
+    g_c.vfp.f[3] = -64.0f; g_c.vfp.f[4] = g_c.vfp.f[5] = 0.5f;
+    call(g_c, "sceGxmSetViewport", { ctx });
+    draw_quad(fprog_opaque, texA, 1, 1, 0, 0, 1, 1, 1, 1);
+    CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, 0 }));
+    CHECK(call(g_c, "sceGxmDestroyRenderTarget", { msaa_rt }));
+    {
+        std::vector<uint8_t> img; uint32_t w, h;
+        if (!gxm_debug_readback(offbuf, &img, &w, &h)) { fprintf(stderr, "MSAA readback failed\n"); return 3; }
+        const float scale = (float)w / 256.0f;
+        expect_px(img, w, 64, 64, 255, 0, 0, "MSAA storage top-left", scale);
+        expect_px(img, w, 192, 192, 255, 255, 255, "MSAA storage bottom-right", scale);
+    }
+
     uint32_t notif = call(g_c, "sceGxmGetNotificationRegion", {}); (void)notif;
     uint32_t nstruct = rt_galloc(8, 4);
     uint32_t cbdata = rt_galloc(16, 4);

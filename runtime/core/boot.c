@@ -22,20 +22,21 @@ int rt_boot(const RtBootConfig *cfg) {
         rt_log(RT_LOG_ERROR, "cannot load eboot ELF '%s' (needs the decrypted eboot.bin.elf; set GR_EBOOT)", eboot);
         return 2;
     }
-    for (uint32_t i = 0; i < g_data_patch_count; i++) {      /* e.g. 60fps data patches (gen60*), before any guest code */
-        uint32_t a = g_data_patches[i].addr, v = g_data_patches[i].value;
+    const RtGuestModule *guest = &cfg->guest;
+    for (uint32_t i = 0; i < guest->data_patch_count; i++) {  /* apply before any guest code */
+        uint32_t a = guest->data_patches[i].addr, v = guest->data_patches[i].value;
         if (!a) continue;
         RT_LOGI("data patch %08x: %08x -> %08x", a, *(uint32_t *)(g_mem + a), v);
         memcpy(g_mem + a, &v, 4);
     }
     char sym[1200]; snprintf(sym, sizeof sym, "%s/functions.json", rt_meta_dir());
     loader_load_symbols(sym);
-    imports_init();
+    imports_init(guest->functions, guest->function_count);
     libc_heap_init();
     libc_init();
-    crash_install();
-    RT_LOGI("function table: %u recompiled functions", g_func_count);
-    if (!g_func_count) {
+    crash_install(guest->functions, guest->function_count);
+    RT_LOGI("function table: %u recompiled functions", guest->function_count);
+    if (!guest->function_count) {
         RT_LOGW("no recompiled code linked (stub gen) — stopping after initialization");
         return 0;
     }

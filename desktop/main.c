@@ -37,7 +37,8 @@ int main(int argc, char **argv) {
     }
     if (dc.scale < 1) dc.scale = 1;
     if (desktop_init(&dc) != 0) return 1;
-    RtBootConfig bc = { dc.app_root, eboot, dc.meta_dir, dc.data_root };
+    RtBootConfig bc = { dc.app_root, eboot, dc.meta_dir, dc.data_root,
+                        { g_func_table, g_func_count, g_data_patches, g_data_patch_count } };
     int r = rt_boot(&bc);
     fprintf(stderr, "runtime exited with %d\n", r);
     /* guest threads may still be inside GXM/Vulkan or audio code: never unload SDL/Vulkan under them */

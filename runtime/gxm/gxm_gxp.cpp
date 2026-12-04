@@ -1,9 +1,11 @@
 /* gxm_gxp.cpp - GXP program header parsing, parameter queries support, shader (SPIR-V) module loading. */
 #include "gxm_internal.h"
+#ifndef GR_ANDROID_BOOTSTRAP
 #include <sys/stat.h>
 
 #ifndef GXM_DEFAULT_SHADER_DIR
 #define GXM_DEFAULT_SHADER_DIR "shadertool/out"
+#endif
 #endif
 
 static_assert(sizeof(GxpHeader) == 156, "GXP header layout");
@@ -24,9 +26,14 @@ const GxpParam *gxp_param(const GxpHeader *h, uint32_t i) {
     return (const GxpParam *)base + i;
 }
 
+#ifndef GR_ANDROID_BOOTSTRAP
 static bool file_exists(const std::string &p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+#endif
 
 const char *vk_shader_dir() {
+#ifdef GR_ANDROID_BOOTSTRAP
+    return getenv("GR_SHADER_DIR");  // Set to the prepared cache after reading launcher settings.
+#else
     static std::string dir;
     if (!dir.empty()) return dir.c_str();
     const char *e = getenv("GR_SHADER_DIR");
@@ -38,6 +45,7 @@ const char *vk_shader_dir() {
     for (auto &c : cands) if (file_exists(c)) { dir = c; return dir.c_str(); }
     dir = cands[0];
     return dir.c_str();
+#endif
 }
 
 static bool read_file(const std::string &path, std::vector<uint8_t> &out) {

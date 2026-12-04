@@ -69,6 +69,12 @@ class Decoder:
         self.ma = Cs(CS_ARCH_ARM, CS_MODE_ARM)
         self.ma.detail = True
         self.cache = {}
+        self.cache_limit = 0  # 0 retains the desktop build's cross-function cache
+
+    def trim_cache(self):
+        # Only between functions or probes: IT decoding caches its following slots.
+        if self.cache_limit and len(self.cache) >= self.cache_limit:
+            self.cache.clear()
 
     def decode(self, addr, thumb):
         key = (addr, thumb)
@@ -270,6 +276,8 @@ class CFGBuilder:
         if cnt is None and ins.addr in self.jt:
             f.switch_unordered.add(ins.addr)
             return list(self.jt[ins.addr])
+        if cnt is None and not prev:
+            cnt = self._incoming_table_bound(f, ins.addr, idx)
         base = ins.addr + 4
         esz = 1 if ins.name == 'tbb' else 2
         tg = []
@@ -285,6 +293,28 @@ class CFGBuilder:
             lo = min(lo, t)
             tg.append(t)
         return tg
+
+    @staticmethod
+    def _incoming_table_bound(f, addr, idx):
+        """Recover a table bound when the range check branches to the table block."""
+        bounds = []
+        for branch in f.insns.values():
+            if branch.name != 'b' or target_imm(branch) != addr:
+                continue
+            if branch.in_it or branch.cond not in (9, 13):  # BLS or BLE
+                return None
+            cmp = f.insns.get(branch.addr - 2)
+            if cmp is None or cmp.next != branch.addr:
+                cmp = f.insns.get(branch.addr - 4)
+            if cmp is None or cmp.next != branch.addr or cmp.name != 'cmp' or cmp.in_it:
+                return None
+            lhs, rhs = cmp.ops
+            if lhs.type != A.ARM_OP_REG or REGMAP.get(lhs.reg) != idx or rhs.type != A.ARM_OP_IMM:
+                return None
+            if not 0 <= rhs.imm < 1024:
+                return None
+            bounds.append(rhs.imm + 1)
+        return max(bounds, default=None)
 
     @staticmethod
     def _bound(prev, idx):
@@ -328,6 +358,7 @@ class CFGBuilder:
 
     def build(self, addr, thumb):
         f = Func(addr, thumb)
+        self.dec.trim_cache()
         work = [addr]
         seen_blocks = set()
         ct = ConstTracker(self.im)

@@ -90,7 +90,7 @@ static void x_sceGxmDestroyContext(GuestCtx *c) { Ctx *cx = CTXARG(0); if (cx) {
 static void x_sceGxmCreateRenderTarget(GuestCtx *c) {
     NEED_INIT();
     uint32_t p = ARG(0); if (!p || !ARG(1)) { RET(GXM_ERR_INVALID_POINTER); return; }
-    RenderTargetObj *rt = new RenderTargetObj(); rt->flags = R32(c, p); rt->w = R16(c, p + 4); rt->h = R16(c, p + 6);
+    RenderTargetObj *rt = new RenderTargetObj(); rt->flags = R32(c, p); rt->w = R16(c, p + 4); rt->h = R16(c, p + 6); rt->samples = R16(c, p + 10);
     W32(c, ARG(1), new_handle(rt, HT_RT)); RET(0);
 }
 static void x_sceGxmDestroyRenderTarget(GuestCtx *c) { auto *rt = get_h<RenderTargetObj>(ARG(0), HT_RT); if (rt) { free_handle(ARG(0)); delete rt; } RET(0); }
@@ -123,7 +123,8 @@ static void x_sceGxmDepthStencilSurfaceSetForceStoreMode(GuestCtx *c) { uint32_t
 
 static bool read_color(GuestCtx *c, uint32_t s, SurfaceDesc &d) {
     if (!s || R32(c, s + 44) != 0x47585343u) return false;
-    d.data = R32(c, s); d.width = R32(c, s + 4); d.height = R32(c, s + 8); d.stride = R32(c, s + 12); d.format = R32(c, s + 16); d.type = R32(c, s + 20); d.gamma = R32(c, s + 24); d.valid = true; return true;
+    d.data = R32(c, s); d.width = R32(c, s + 4); d.height = R32(c, s + 8); d.stride = R32(c, s + 12); d.format = R32(c, s + 16); d.type = R32(c, s + 20); d.gamma = R32(c, s + 24);
+    d.scale_mode = R32(c, s + 28) & 0xFFu; d.valid = true; return true;
 }
 static bool read_depth(GuestCtx *c, uint32_t s, DepthDesc &d) {
     if (!s) return false;

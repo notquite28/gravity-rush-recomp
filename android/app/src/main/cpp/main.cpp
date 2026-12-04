@@ -10,7 +10,59 @@
 #include <android/native_window.h>
 #include <android_native_app_glue.h>
 #include <unistd.h>
+#ifdef GR_ANDROID_BOOTSTRAP
+#include <dlfcn.h>
+#include <sys/stat.h>
+#endif
 
+#ifdef GR_ANDROID_BOOTSTRAP
+template <typename T>
+static const T *guest_symbol(void *module, const char *name) {
+    const auto *symbol = static_cast<const T *>(dlsym(module, name));
+    if (!symbol) gr_log(GR_LOG_ERROR, "Prepared guest library is missing %s", name);
+    return symbol;
+}
+
+static bool load_guest_module(const char *path, RtGuestModule &guest) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH))) {
+        gr_log(GR_LOG_ERROR, "Prepared guest library must be a read-only regular file: %s", path);
+        return false;
+    }
+    void *module = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!module) {
+        gr_log(GR_LOG_ERROR, "Could not load prepared guest library %s: %s", path, dlerror());
+        return false;
+    }
+    const auto *abi = guest_symbol<uint32_t>(module, "gr_guest_abi_version");
+    if (abi && *abi == GR_GUEST_ABI_VERSION) {
+        const auto *functions = guest_symbol<GuestFnEntry>(module, "g_func_table");
+        const auto *function_count = guest_symbol<uint32_t>(module, "g_func_count");
+        const auto *patches = guest_symbol<GuestDataPatch>(module, "g_data_patches");
+        const auto *patch_count = guest_symbol<uint32_t>(module, "g_data_patch_count");
+        if (functions && function_count && patches && patch_count) {
+            if (*function_count) {
+                guest = { functions, *function_count, patches, *patch_count };
+                return true;   // The guest tables and function pointers remain valid until _exit.
+            }
+            gr_log(GR_LOG_ERROR, "Prepared guest library has an empty function table");
+        }
+    } else if (abi) {
+        gr_log(GR_LOG_ERROR, "Prepared guest ABI %u, expected %u", *abi, GR_GUEST_ABI_VERSION);
+    }
+    dlclose(module);
+    return false;
+}
+#endif
+
+[[noreturn]] static void finish_game(int result, const char *error_toast) {
+    gr_log_flush();
+    if (error_toast) gr_platform_toast(error_toast);
+    /* Guest threads may still be inside Vulkan/audio code: do not unwind, just end the process. */
+    usleep(300000);
+    gr_log_shutdown();
+    _exit(result);
+}
 
 static int32_t on_input(struct android_app *, AInputEvent *event) { return gr_platform_handle_input_event(event); }
 
@@ -20,6 +72,18 @@ void android_main(struct android_app *app) {
 
     gr_platform_init(app, /*sensor looper id*/ 4);
     gr_crash_install();   /* covers startup; the runtime installs its own guest-aware handler in rt_boot */
+    RtBootConfig bc = { plat_app_root(), gr_platform_eboot_path(), plat_meta_dir(), plat_data_root(), {} };
+#ifdef GR_ANDROID_BOOTSTRAP
+    int fps;
+    const char *guest_path = gr_platform_prepared_guest_path(&fps);
+    if (!guest_path) gr_log(GR_LOG_ERROR, "No usable prepared game spec from the launcher");
+    if (!guest_path || !load_guest_module(guest_path, bc.guest)) {
+        finish_game(1, "Could not load the prepared game. Return to the launcher and use Share log.");
+    }
+#else
+    const int fps = GR_GAME_BUILD_FPS;
+    bc.guest = { g_func_table, g_func_count, g_data_patches, g_data_patch_count };
+#endif
     gr_log(GR_LOG_INFO, "Gravity Rush native port, Android (ABI=%s, fps=%d)",
 #if defined(__aarch64__)
            "arm64-v8a",
@@ -28,7 +92,7 @@ void android_main(struct android_app *app) {
 #else
            "unknown",
 #endif
-           GR_GAME_BUILD_FPS);
+           fps);
 
     if (!gr_platform_has_game_data()) {
         gr_platform_toast("Gravity Rush: game not imported yet - open the launcher and import the .pkg");
@@ -43,13 +107,7 @@ void android_main(struct android_app *app) {
     gr_log(GR_LOG_INFO, "window ready, booting runtime");
     gr_platform_start_perf_thread();
 
-    RtBootConfig bc = { plat_app_root(), gr_platform_eboot_path(), plat_meta_dir(), plat_data_root() };
     int r = rt_boot(&bc);
     gr_log(GR_LOG_INFO, "runtime exited with %d", r);
-    gr_log_flush();
-    if (r != 0) gr_platform_toast("Gravity Rush runtime exited with an error - use Share log");
-    /* guest threads may still be inside Vulkan/audio code: do not unwind, just end the process */
-    usleep(300000);
-    gr_log_shutdown();
-    _exit(r);
+    finish_game(r, r == 0 ? nullptr : "Gravity Rush runtime exited with an error - use Share log");
 }

@@ -70,6 +70,7 @@ public class LauncherActivity extends Activity {
     private Button play, chooseDriver, importDriver, fetchDriver;
     private TextView driverStatus;
     private Thread driverWorker;
+    private GameBuild gameBuild;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -441,6 +442,7 @@ public class LauncherActivity extends Activity {
     }
 
     private boolean hasFrameRate(int fps) {
+        if (BuildConfig.GR_BOOTSTRAP) return fps == 60;
         return new File(getApplicationInfo().nativeLibraryDir, "libgravityport" + fps + ".so").isFile();
     }
 
@@ -572,6 +574,7 @@ public class LauncherActivity extends Activity {
         if (driverWorker != null) {
             driverWorker.interrupt();
         }
+        if (gameBuild != null) gameBuild.cancel();
         super.onDestroy();
     }
 
@@ -825,7 +828,7 @@ public class LauncherActivity extends Activity {
             showMessage("Not enough free space", String.format(Locale.US, "Importing needs about %.1f GB free, only %.1f GB available.", need / 1e9, free / 1e9));
             return;
         }
-        buildProgressUi();
+        buildProgressUi("Importing Gravity Rush", () -> cancelFlag = true);
         importing = true;
         cancelFlag = false;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -889,13 +892,13 @@ public class LauncherActivity extends Activity {
     private ProgressBar progressBar;
     private TextView progressText;
 
-    private void buildProgressUi() {
+    private void buildProgressUi(String title, Runnable stop) {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(0xFF101820);
         col.setGravity(Gravity.CENTER);
         col.setPadding(dp(32), dp(24), dp(32), dp(24));
-        col.addView(label("Importing Gravity Rush", 24, Color.WHITE));
+        col.addView(label(title, 24, Color.WHITE));
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(1000);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -908,7 +911,7 @@ public class LauncherActivity extends Activity {
         cancel.setText("Cancel");
         cancel.setAllCaps(false);
         cancel.setOnClickListener(v -> {
-            cancelFlag = true;
+            stop.run();
             cancel.setEnabled(false);
             progressText.setText("Cancelling...");
         });
@@ -918,6 +921,10 @@ public class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (gameBuild != null) {
+            Toast.makeText(this, "Build in progress. Use Cancel to stop it.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (importing) {
             Toast.makeText(this, "Import in progress - use Cancel to stop it.", Toast.LENGTH_SHORT).show();
             return;
@@ -927,9 +934,15 @@ public class LauncherActivity extends Activity {
 
     private void startGame() {
         int rate = selectedFrameRate();
-        Class<?> cls = rate == 120 ? Game120Activity.class : rate == 60 ? Game60Activity.class : Game30Activity.class;
+        if (BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, rate) == null) {
+            prepareGame(rate);
+            return;
+        }
+        Class<?> cls = BuildConfig.GR_BOOTSTRAP || rate == 30 ? Game30Activity.class :
+                rate == 60 ? Game60Activity.class : Game120Activity.class;
         Intent i = new Intent(this, cls);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (BuildConfig.GR_BOOTSTRAP) i.putExtra(MainActivity.EXTRA_PREPARED_FPS, rate);
         if (GpuDrivers.supportsCustomDrivers(this)) {
             GpuDrivers.Driver driver = selectedDriver();
             if (driver != null) {
@@ -938,5 +951,43 @@ public class LauncherActivity extends Activity {
         }
         startActivity(i);
         finish();
+    }
+
+    private void prepareGame(int rate) {
+        if (gameBuild != null) return;
+        GameBuild build = new GameBuild();
+        gameBuild = build;
+        buildProgressUi("Building Gravity Rush on this device", build::cancel);
+        progressBar.setIndeterminate(true);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        File elf = new File(filesDir, "eboot.bin.elf");
+        new Thread(() -> {
+            String error = null;
+            boolean built = false;
+            try {
+                build.run(getApplicationContext(), elf, rate, message -> runOnUiThread(() -> {
+                    if (gameBuild == build && !isFinishing() && !isDestroyed()) progressText.setText(message);
+                }));
+                built = true;
+            } catch (java.util.concurrent.CancellationException e) {
+                // Keep the imported data. Play can retry the build.
+            } catch (IOException | InterruptedException e) {
+                error = e.getMessage();
+                if (error == null) error = e.getClass().getSimpleName();
+            }
+            String failure = error;
+            boolean ready = built;
+            runOnUiThread(() -> {
+                gameBuild = null;
+                if (isFinishing() || isDestroyed()) return;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (ready) {
+                    startGame();
+                } else {
+                    buildUi();
+                    if (failure != null) showMessage("Could not build Gravity Rush", failure);
+                }
+            });
+        }, "gr-game-build").start();
     }
 }

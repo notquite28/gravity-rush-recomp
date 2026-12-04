@@ -12,7 +12,7 @@
    - `0x81528284` (`DAT_81528284`) = `30.0f` (`0x41F00000`, Hz, read by **34 functions**) → **`60.0f` (`0x42700000`)**.
    - `0x81528288` (`DAT_81528288`) = `2500` (`0x000009C4`, integer ticks/frame on a **75,000 Hz** master tick clock, read by **258 functions** + global 64-bit tick counter `DAT_8168a758`). Because $75000 / 60 = 1250$ (`0x000004E2`) is an **exact integer**, 60 fps introduces **zero tick-rounding drift**.
 2. **Embedded Lua `wait(N)` Bytecode Constant (`0x815a41ee`)**: Precompiled Lua 5.1 system scripts are embedded directly inside `eboot.bin.elf` (`0x815a1d90..0x815a4f78`). Global `wait(n)` (chunk `0x815a3b3b`, Subproto #6) defaults `nil` to `consts[1]` (`1.0f`) and loops `while 0.0f < n` calling `_waitSandbox()` (1-frame coroutine yield) and `n = n - consts[1]`. Patching the single `float32` constant at **`0x815a41ee`** from `1.0f` (`0x3F800000`) to **`0.5f` (`0x3F000000`)** makes all **2,204** `wait(N)` and `Fn_Common_Wait(N)` calls across all **1,133** `.lua` scripts in `Gravite.psarc` run at exact 1.0× wall-clock duration at 60 fps (`N / 0.5 = 2N` frames), while **preserving 1-frame behavior for `wait()` with no arguments** (`0.5 - 0.5 = 0.0` → yields once).
-3. **Inlined Subsystem Constants**: SNC constant-propagated `1/30f` (`0x3D088889`), `2500` (`0x9C4`), and `30` (`0x1E` / `30.0f`) into specific subsystems (2D Flash UI/HUD/Menus, `ComicDemo`, challenge stopwatch `DAT_81527d90`, `invokeTaskDelay`/`Loop`, screen fades, boss finisher `HUDFatal`, Havok `hkpWorldCinfo`, and 5 animation/VFX outliers). All **219** patch sites (24 core `.data`/`.text` patches + 195 `movt #0x3d08 → #0x3c88` sites) have been instruction-verified against `eboot.bin.elf`, and carefully separated from **32** `0x3D088889` sites and **27** `0x9C4` sites that convert **30-fps authored asset keyframe indices into seconds/ticks** and **must NOT be modified**.
+3. **Inlined Subsystem Constants**: SNC constant-propagated `1/30f` (`0x3D088889`), `2500` (`0x9C4`), and `30` (`0x1E` / `30.0f`) into specific subsystems (2D Flash UI/HUD/Menus, `ComicDemo`, challenge stopwatch `DAT_81527d90`, `invokeTaskDelay`/`Loop`, screen fades, boss finisher `HUDFatal`, Havok `hkpWorldCinfo`, and 5 animation/VFX outliers). The core and `movt` patches are verified against `eboot.bin.elf` and kept separate from the **32** `0x3D088889` sites and **27** `0x9C4` sites that convert **30-fps authored asset keyframe indices into seconds/ticks** and must not be modified.
 
 ---
 
@@ -158,6 +158,7 @@ This is the most subtle area of the binary because the UI engine's `vtable + 0xd
 | Anim Tick Outliers | `0x810e123a`, `0x810e1824`, `0x810e210e`, `0x810a4aea` | `+2500` / `movw #0x9c4` | `+1250` / `movw #0x4e2` | Per-frame 75 kHz animation & cloth tick steps |
 | Time-Scaled Ticks | `0x8106f928`, `0x810c0aee`, `0x813f9a8c`, `0x813fd608` | `DAT_81683ecc * 1/30f * 75000` | `movt #0x3c88` (`1/60f`) | Time-scaled entity/object 75 kHz animation steps |
 | Havok Cinfo & Kin. | `0x812f3ce4`, `0x81169662`, `0x811696ba` | `0x3D088889` (`1/30f`) | `movt #0x3c88` (`1/60f`) | `hkpWorldCinfo::m_expectedDeltaTime` & kinematic body velocities |
+| Airborne Sideways Damping | `0x811a4d54` (`FUN_811a469c`) | Retain velocity perpendicular to gravity by an authored factor each frame | Square root of the factor per frame | Preserves damping per second so Kat reaches the next gravity volume in the opening cutscene |
 | VFX Outliers | `0x810e4f78`, `0x810ed420`, `0x81189fb6`, `0x811bd0ec` | `0x3D088889` (`1/30f`) | `movt #0x3c88` (`1/60f`) | `FUN_810c78be` / `FUN_811584ca` particle/effect steps |
 | Screen Fades | `0x81044cec`, `0x81044d4e`, `0x81104c28`, `0x81105b0a/4e` | `vcvt.u32` (`*30`), `1/30f` | `vcvt.u32 #1` (`*60`), `1/60f` | DrawThread RGBA/alpha fades, UI fader, gameover delay |
 | Boss `HUDFatal` | `0x8107937a`, `0x81084bba`, `0x8120302c`, `0x81204794`, `0x8121c4c6`, `0x81220a32` | `vcvt.s32` (`*30`), `movs.w #300` | `vcvt.s32 #1` (`*60`), `movs.w #600` | Boss finisher "Fatal Move" QTE duration windows |
@@ -209,7 +210,7 @@ This is the most subtle area of the binary because the UI engine's `vtable + 0xd
 
 Every address, original byte sequence, and replacement byte sequence below has been verified against `<dump>/PCSA00011/eboot.bin.elf` and round-trip disassembled with Capstone (ARMv7 Thumb-2 + VFPv3, little-endian).
 
-### 7.1 Core `.data` & `.text` Patches (24 Sites: 23 Required + 1 Optional)
+### 7.1 Core `.data` & `.text` Patches
 
 | # | Guest VA | Size | Original Bytes (Hex) | Original Instruction / Value | New Bytes (Hex) | New Instruction / Value | Subsystem / Purpose |
 | :- | :--- | :-: | :--- | :--- | :--- | :--- | :--- |
@@ -237,6 +238,7 @@ Every address, original byte sequence, and replacement byte sequence below has b
 | 22 | `0x810cfaec` | 4 | `40f60552` | `movw r2, #0xd05` | `40f28262` | `movw r2, #0x682` | `FUN_810cfad2`: Async/GC frame slice budget (`3333` → `1666` µs) |
 | 23 | `0x810cfaf2` | 4 | `44f21912` | `movw r2, #0x4119` | `42f28d02` | `movw r2, #0x208d` | `FUN_810cfad2`: Blanked async/GC slice budget (`16665` → `8333` µs) |
 | 24 | `0x81042db2` | 4 | `48f23520` | `movw r0, #0x8235` | `44f21a10` | `movw r0, #0x411a` | *(Optional)* `FUN_81042d36`: `SoundTick` sleep (`33333` → `16666` µs) |
+| 25 | `0x811a4d54` | 28 | `14f5ee70a0f98f1c02ef000d9ded042bb4ff404c9ded063b00ffd44d` | Load the airborne sideways retention factor | `94ed771ab1eec11a02ef000d9ded042bb4ff404c9ded063b00ffd44d` | Load and take the square root | `FUN_811a469c`: Apply the square root of the 30 Hz sideways retention factor each frame |
 
 ### 7.2 Hardcoded `1/30f` (`0x3D088889` → `0x3C888889`) `MOVT` Patches (195 Sites Across 73 Functions)
 

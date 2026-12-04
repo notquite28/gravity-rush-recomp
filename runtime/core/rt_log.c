@@ -124,17 +124,17 @@ void rt_fatal(const char *fmt, ...) {
     _exit(3);
 }
 
-/* ---- host pc -> guest function (sorted copy of g_func_table by host pointer) ---- */
+/* ---- host pc -> guest function (active guest table sorted by host pointer) ---- */
 typedef struct { uintptr_t host; uint32_t guest; } HostMap;
 static HostMap *g_hmap; static uint32_t g_nhmap;
 static int hm_cmp(const void *a, const void *b) {
     uintptr_t x = ((const HostMap *)a)->host, y = ((const HostMap *)b)->host; return x < y ? -1 : x > y;
 }
-static void build_hmap(void) {
-    g_nhmap = g_func_count;
+static void build_hmap(const struct GuestFnEntry *functions, uint32_t count) {
+    g_nhmap = count;
     if (!g_nhmap) return;
     g_hmap = (HostMap *)malloc(sizeof(HostMap) * g_nhmap);
-    for (uint32_t i = 0; i < g_nhmap; i++) { g_hmap[i].host = (uintptr_t)g_func_table[i].fn; g_hmap[i].guest = g_func_table[i].addr; }
+    for (uint32_t i = 0; i < g_nhmap; i++) { g_hmap[i].host = (uintptr_t)functions[i].fn; g_hmap[i].guest = functions[i].addr; }
     qsort(g_hmap, g_nhmap, sizeof(HostMap), hm_cmp);
 }
 static const char *host_to_guest_fn(void *pc, uint32_t *gaddr) {
@@ -193,8 +193,8 @@ static LONG WINAPI veh(EXCEPTION_POINTERS *ep) {
     TerminateProcess(GetCurrentProcess(), 5);
     return EXCEPTION_CONTINUE_SEARCH;
 }
-void crash_install(void) {
-    build_hmap();
+void crash_install(const struct GuestFnEntry *functions, uint32_t count) {
+    build_hmap(functions, count);
     AddVectoredExceptionHandler(0, veh);   /* 0 = last: lets other handlers (debuggers) go first */
 }
 #else
@@ -212,8 +212,8 @@ static void sig_handler(int sig, siginfo_t *si, void *uc) {
     signal(sig, SIG_DFL);
     raise(sig);
 }
-void crash_install(void) {
-    build_hmap();
+void crash_install(const struct GuestFnEntry *functions, uint32_t count) {
+    build_hmap(functions, count);
     struct sigaction sa; memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = sig_handler; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };

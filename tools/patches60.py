@@ -68,6 +68,7 @@ CORE_IDS = {
     0x810CFAEC: "s2_async_gc_budget_active",
     0x810CFAF2: "s2_async_gc_budget_blanked",
     0x81042DB2: "s2_soundtick_sleep_us_opt",
+    0x811A4D54: "s2_airborne_damping",
 }
 
 TIMING_MD_TRIPLET_COUNTS = {
@@ -214,8 +215,8 @@ def parse_timing_md(path):
 
 # ---------------------------------------------------------------------------------------------------------
 # Sanctioned (hand-reviewed) form-changing rewrites.  The generic verifier only accepts "same instruction,
-# immediate-only change".  These six sites cannot be expressed that way (60.0f / 120.0f are not VFP imm8
-# values; x*30 -> x*60 needs a different shift/sub shape), so they are accepted ONLY if original bytes match
+# immediate-only change". These sites need different instructions, so they are
+# accepted only if original bytes match
 # the ELF AND the original / new disassembly equals the exact strings below (same total byte length, no
 # branch/PC-relative instructions, flags dead afterwards -- see meta/fps60_status.md section "Rejected sites").
 #   addr -> (orig_disasm, new_disasm_60, new_disasm_120)
@@ -233,6 +234,17 @@ SANCTIONED_REWRITES = {
         "lsls.w lr, r2, #5; subs.w lr, lr, r2; subs.w r2, lr, r2",
         "lsls.w lr, r2, #6; sub.w r2, lr, r2, lsl #2; nop.w",
         "lsls.w lr, r2, #7; sub.w r2, lr, r2, lsl #3; nop.w",
+    ),
+    # Preserve the 30 Hz retention per second. vmla uses only d1[0]; r0 and
+    # the flags from adds are dead at the end of this branch. At 120 Hz the
+    # lane multiply frees the vdup slot for the second square root.
+    0x811A4D54: (
+        "adds.w r0, r4, #0x1dc; vld1.32 {d1[]}, [r0]; vadd.f32 d0, d2, d0; "
+        "vldr d2, [sp, #0x10]; vdup.32 q2, d0[0]; vldr d3, [sp, #0x18]; vmul.f32 q2, q8, q2",
+        "vldr s2, [r4, #0x1dc]; vsqrt.f32 s2, s2; vadd.f32 d0, d2, d0; "
+        "vldr d2, [sp, #0x10]; vdup.32 q2, d0[0]; vldr d3, [sp, #0x18]; vmul.f32 q2, q8, q2",
+        "vldr s2, [r4, #0x1dc]; vsqrt.f32 s2, s2; vadd.f32 d0, d2, d0; "
+        "vldr d2, [sp, #0x10]; vsqrt.f32 s2, s2; vldr d3, [sp, #0x18]; vmul.f32 q2, q8, d0[0]",
     ),
 }
 
@@ -728,6 +740,8 @@ def derive_120(p):
         return "0000803e", "Embedded Lua wait() consts[1] (1.0 -> 0.25)"
     if pid == "s2_challenge_timer_fps_div":
         return "78000000", "DAT_81527d90: Challenge stopwatch/countdown FPS divisor (30 -> 120)"
+    if pid == "s2_airborne_damping":
+        return "94ed771ab1eec11a02ef000d9ded042bb1eec11a9ded063ba0ffc049", p["what"].replace("square root", "fourth root")
     if pid in ("s2_lua_task_delay_ticks", "s2_anim_tick_810e123a"):
         return (enc_modimm(o[:4], 0x71) + enc_modimm(o[4:], 0x200)).hex(), p["what"].replace("1250", "625")
     if pid in ("s2_anim_vfx_tick_810e1824", "s2_anim_tick_810e210e", "s2_obj_anim_tick_810a4aea"):

@@ -71,7 +71,12 @@ static void merge(const RtExport *t, const char *sub) {
     RT_LOGI("imports: %d exports from %s", n, sub);
 }
 
-void imports_init(void) {
+static const struct GuestFnEntry *g_guest_functions;
+static uint32_t g_guest_function_count;
+
+void imports_init(const struct GuestFnEntry *functions, uint32_t count) {
+    g_guest_functions = functions;
+    g_guest_function_count = count;
     merge(rt_exports_core_stubs, "core");
     merge(rt_exports_core_kernel, "core");
     merge(rt_exports_core_sync, "core");
@@ -148,27 +153,29 @@ void rt_import(GuestCtx *c, uint32_t nid) {
 }
 
 /* ---- function table lookup ---- */
-static struct { uint32_t addr; GuestFn fn; } *g_lk_tab;   /* open-addressed hash of g_func_table (indirect calls are hot) */
+static struct { uint32_t addr; GuestFn fn; } *g_lk_tab;   /* open-addressed hash for indirect calls */
 static uint32_t g_lk_mask;
-/* direct-mapped table over the code segment: index (addr - LK_BASE) >> 1 -> 1 + index into g_func_table (0 = none);
- * the hash above is the fallback for addresses outside the segment. */
+/* Direct-mapped table over the code segment: index (addr - LK_BASE) >> 1 -> 1 + index in the
+ * active guest table (0 = none). The hash is for addresses outside the segment. */
 #define LK_BASE 0x81000000u
 static uint32_t *g_lk_dm; static uint32_t g_lk_dm_n;
 static pthread_once_t g_lk_once = PTHREAD_ONCE_INIT;
 static void lk_build(void) {
-    uint32_t sz = 1; while (sz < (uint32_t)g_func_count * 2u + 16u) sz <<= 1;
+    const struct GuestFnEntry *functions = g_guest_functions;
+    uint32_t count = g_guest_function_count;
+    uint32_t sz = 1; while (sz < count * 2u + 16u) sz <<= 1;
     __typeof__(g_lk_tab) tab = calloc(sz, sizeof *tab); g_lk_mask = sz - 1;
-    for (size_t i = 0; i < (size_t)g_func_count; i++) {
-        uint32_t a = g_func_table[i].addr & ~1u, h = (a * 2654435761u) >> 7;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t a = functions[i].addr & ~1u, h = (a * 2654435761u) >> 7;
         while (tab[h & g_lk_mask].addr) h++;
-        tab[h & g_lk_mask].addr = a; tab[h & g_lk_mask].fn = g_func_table[i].fn;
+        tab[h & g_lk_mask].addr = a; tab[h & g_lk_mask].fn = functions[i].fn;
     }
     uint32_t hi = 0;
-    for (size_t i = 0; i < (size_t)g_func_count; i++) { uint32_t a = g_func_table[i].addr & ~1u; if (a >= LK_BASE && a - LK_BASE < 0x04000000u && a > hi) hi = a; }
+    for (uint32_t i = 0; i < count; i++) { uint32_t a = functions[i].addr & ~1u; if (a >= LK_BASE && a - LK_BASE < 0x04000000u && a > hi) hi = a; }
     if (hi) {
         uint32_t n = ((hi - LK_BASE) >> 1) + 1; uint32_t *dm = calloc(n, sizeof *dm);
         if (dm) {
-            for (size_t i = 0; i < (size_t)g_func_count; i++) { uint32_t a = g_func_table[i].addr & ~1u; if (a >= LK_BASE && a - LK_BASE < 0x04000000u) if (!dm[(a - LK_BASE) >> 1]) dm[(a - LK_BASE) >> 1] = (uint32_t)i + 1; }
+            for (uint32_t i = 0; i < count; i++) { uint32_t a = functions[i].addr & ~1u; if (a >= LK_BASE && a - LK_BASE < 0x04000000u) if (!dm[(a - LK_BASE) >> 1]) dm[(a - LK_BASE) >> 1] = i + 1; }
             g_lk_dm = dm; g_lk_dm_n = n;
         }
     }
@@ -178,7 +185,7 @@ GuestFn rt_lookup(uint32_t addr) {
     addr &= ~1u;
     if (G_UNLIKELY(!__atomic_load_n(&g_lk_tab, __ATOMIC_ACQUIRE))) pthread_once(&g_lk_once, lk_build);
     uint32_t off = (addr - LK_BASE) >> 1;
-    if (G_LIKELY(addr >= LK_BASE && off < g_lk_dm_n)) { uint32_t i = g_lk_dm[off]; return i ? g_func_table[i - 1].fn : NULL; }
+    if (G_LIKELY(addr >= LK_BASE && off < g_lk_dm_n)) { uint32_t i = g_lk_dm[off]; return i ? g_guest_functions[i - 1].fn : NULL; }
     uint32_t h = (addr * 2654435761u) >> 7;
     for (;;) {
         uint32_t a = g_lk_tab[h & g_lk_mask].addr;

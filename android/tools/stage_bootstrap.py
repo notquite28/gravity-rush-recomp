@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Stage an ARM64 Android compiler kit without using a game dump.
+
+Requires Python 3.12+, ar, patchelf, the project's NDK, and Capstone's Python bindings.
+Pass --cache to reuse downloaded, checksum-verified Debian packages.
+"""
+import argparse
+import hashlib
+import io
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+REPOSITORY = 'https://packages.termux.dev/apt/termux-main/'
+TERMUX_PREFIX = Path('data/data/com.termux/files/usr')
+SYSTEM_LIBS = {'libc.so', 'libdl.so', 'libm.so', 'liblog.so', 'libz.so', 'libandroid.so'}
+EXECUTABLES = {
+    'clang': ('clang-21', 'libgr_clang.so'),
+    'lld': ('lld', 'libgr_lld.so'),
+    'python': ('python3.14', 'libgr_python.so'),
+    'glslang': ('glslang', 'libgr_glslang.so'),
+}
+
+
+def packages(cache, unpack):
+    roots = {}
+    for line in (HERE / 'bootstrap-termux.lock').read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        sha256, url = line.split()
+        name = Path(url).name.split('_', 1)[0]
+        archive = cache / f'{name}.deb'
+        if not archive.is_file():
+            with urllib.request.urlopen(REPOSITORY + urllib.parse.quote(url, safe='/~'), timeout=60) as src, \
+                    tempfile.NamedTemporaryFile(dir=cache) as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                with open(dst.name, 'rb') as file:
+                    if hashlib.file_digest(file, 'sha256').hexdigest() != sha256:
+                        raise ValueError(f'{name}: downloaded package SHA-256 mismatch')
+                shutil.copyfile(dst.name, archive)
+        with archive.open('rb') as file:
+            if hashlib.file_digest(file, 'sha256').hexdigest() != sha256:
+                raise ValueError(f'{name}: cached package SHA-256 mismatch')
+        members = subprocess.check_output(['ar', 't', archive], text=True).splitlines()
+        payload, = [m for m in members if m.startswith('data.tar.')]
+        raw = subprocess.check_output(['ar', 'p', archive, payload])
+        with tarfile.open(fileobj=io.BytesIO(raw), mode='r:*') as tf:
+            tf.extractall(unpack / name, filter='data')
+        roots[name] = unpack / name / TERMUX_PREFIX
+    return roots
+
+
+def native_libs(roots, native, python, patchelf):
+    candidates = {p.name: p for root in roots.values() for p in sorted((root / 'lib').glob('lib*.so*')) if p.is_file()}
+    installed = {}
+
+    def stage(source, target, soname=None):
+        subprocess.run(['cp', '--reflink=auto', source, target], check=True)
+        target.chmod(0o755)
+        args = [patchelf, '--remove-rpath']
+        if soname:
+            args += ['--set-soname', soname]
+        for dep in subprocess.check_output([patchelf, '--print-needed', source], text=True).splitlines():
+            if dep not in SYSTEM_LIBS:
+                mapped = library(dep)
+                if mapped != dep:
+                    args += ['--replace-needed', dep, mapped]
+        subprocess.run([*args, target], check=True)
+
+    def library(name):
+        source = candidates[name].resolve(strict=True)
+        if source in installed:
+            return installed[source]
+        mapped = re.sub(r'[^A-Za-z0-9_+.-]', '_', name.split('.so', 1)[0]) + '.so'
+        if mapped in SYSTEM_LIBS:
+            mapped = 'libgr_' + mapped[3:]
+        if mapped in installed.values():
+            raise ValueError(f'Native name collision for {name}')
+        installed[source] = mapped
+        stage(source, native / mapped, mapped)
+        return mapped
+
+    for name, (binary, target) in EXECUTABLES.items():
+        stage(roots[name] / 'bin' / binary, native / target)
+    library('libcapstone.so')
+    ext_modules = python / 'lib/python3.14/lib-dynload'
+    for p in sorted(ext_modules.glob('*.so')):
+        # The Python import name must not change. Rewrite only dependency names.
+        stage(p, p.with_suffix('.staged'))
+        p.with_suffix('.staged').replace(p)
+
+
+def add_sources(tools):
+    importer = ROOT / 'android/app/src/main/cpp/import/gr_import.c'
+    expected, = re.findall(r'^#define EXPECTED_ELF_SHA256_HEX "([a-f0-9]{64})"$', importer.read_text(), re.MULTILINE)
+    (tools / 'elf.sha256').write_text(expected + '\n')
+    for dirname in ('recomp', 'shadertool'):
+        dest = tools / dirname
+        dest.mkdir()
+        for source in sorted((ROOT / dirname).glob('*.py')):
+            shutil.copyfile(source, dest / source.name)
+    for relative in ('tools/patches60.py', 'meta/timing.md', 'runtime/guest.h', 'runtime/guest_fp.h'):
+        target = tools / relative
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / relative, target)
+    shutil.copyfile(HERE / 'build_game_on_device.py', tools / 'build_game_on_device.py')
+
+
+def stage_ndk(ndk, tools):
+    host, = (ndk / 'toolchains/llvm/prebuilt').glob('linux-*')
+    resource, = (host / 'lib/clang').iterdir()
+    sysroot = host / 'sysroot'
+    shutil.copytree(sysroot / 'usr/include', tools / 'sysroot/usr/include', ignore=shutil.ignore_patterns('c++'))
+    lib = Path('usr/lib/aarch64-linux-android/29')
+    dest = tools / 'sysroot' / lib
+    dest.mkdir(parents=True)
+    for f in ('crtbegin_so.o', 'crtend_so.o', 'libc.so', 'libm.so', 'libdl.so'):
+        shutil.copyfile(sysroot / lib / f, dest / f)
+    shutil.copytree(resource / 'include', tools / 'clang-resource/include')
+    builtins = Path('lib/linux/libclang_rt.builtins-aarch64-android.a')
+    dest = tools / 'clang-resource' / builtins
+    dest.parent.mkdir(parents=True)
+    shutil.copyfile(resource / builtins, dest)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--ndk', required=True, type=Path)
+    ap.add_argument('--capstone-python', required=True, type=Path, help='directory containing the Capstone Python package')
+    ap.add_argument('--out', required=True, type=Path)
+    ap.add_argument('--cache', required=True, type=Path)
+    ap.add_argument('--patchelf', default='patchelf')
+    args = ap.parse_args()
+    args.cache.mkdir(parents=True, exist_ok=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    if any(args.out.iterdir()):
+        ap.error('--out must be empty')
+    native = args.out / 'jniLibs/arm64-v8a'
+    assets = args.out / 'assets'
+    native.mkdir(parents=True)
+    assets.mkdir()
+    with tempfile.TemporaryDirectory() as temp:
+        temp = Path(temp)
+        tools = temp / 'tools'
+        tools.mkdir()
+        roots = packages(args.cache, temp / 'packages')
+        python = tools / 'python'
+        shutil.copytree(roots['python'] / 'lib/python3.14', python / 'lib/python3.14',
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'test', 'tests', 'site-packages', 'config-*'))
+        shutil.copytree(args.capstone_python / 'capstone', tools / 'capstone-python/capstone',
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'lib', 'include'))
+        native_libs(roots, native, python, args.patchelf)
+        add_sources(tools)
+        stage_ndk(args.ndk, tools)
+        licenses = assets / 'build-tool-licenses'
+        licenses.mkdir()
+        for name, root in roots.items():
+            for p in (root / 'share/doc' / name).glob('*'):
+                if p.is_file() and ('license' in p.name.lower() or 'copyright' in p.name.lower()):
+                    shutil.copyfile(p, licenses / f'{name}-{p.name}')
+        shutil.copyfile(HERE / 'bootstrap-termux.lock', assets / 'bootstrap-termux.lock')
+        shutil.copyfile(ROOT / 'android/app/src/main/assets/adrenotools-LICENSE.txt', assets / 'adrenotools-LICENSE.txt')
+        with zipfile.ZipFile(assets / 'gr-build.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(tools.rglob('*')):
+                if p.is_file():
+                    zf.write(p, p.relative_to(tools))
+    print(args.out.resolve())
+
+
+if __name__ == '__main__':
+    main()

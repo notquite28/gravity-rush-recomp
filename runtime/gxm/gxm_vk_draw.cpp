@@ -457,7 +457,6 @@ static const double WIDE_UI_HOLD = 0.35;
 static double wide_now() { return rt_time_us() / 1000000.0; }
 static bool wide_ui_screen() { double t = wide_now(); return t - g_comic_t < WIDE_UI_HOLD || t - g_cap_t < WIDE_UI_HOLD; }
 bool vk_begin_scene_impl(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync) {
-    (void)rt;
     if (!V.dev) return false;
     if (cd.width == 960 && cd.height == 544 && cd.data == 0x71400000u) g_comic_t = wide_now();
     if (cd.data == 0x70000000u || cd.data == 0x70140000u || cd.data == 0x70280000u) { extern void gxm_debug_dump_targets(uint64_t); gxm_debug_dump_targets(V.frame); }   /* debug: dump when the final (display) scene starts */
@@ -466,6 +465,13 @@ bool vk_begin_scene_impl(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &c
     S.col = get_color_img(cd);
     if (!S.col) { GXM_LOGE("cannot create color target"); return false; }
     S.sx = S.col->sx;
+    // An un-downscaled Vita 4x target stores its 2x2 sample grid across the
+    // full attachment. Our single-sample image renders that grid spatially.
+    if (rt && rt->samples == GXM_MULTISAMPLE_4X && cd.scale_mode == GXM_COLOR_SCALE_NONE &&
+        cd.width == 2 * rt->w && cd.height == 2 * rt->h) {
+        S.vw = rt->w; S.vh = rt->h;
+        S.sx *= 2.0f; S.scale *= 2.0f;
+    }
     wide_sync_camera();
     S.cfmt = S.col->ggamma ? VK_FORMAT_R8G8B8A8_SRGB : S.col->fmt;
     if (ds.valid) {
@@ -512,7 +518,7 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
             vkCmdCopyImageToBuffer(sl.cb, r->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, V.ring, 1, &rg);
             vkc_fill_image_barrier(b, r->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(sl.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-            S.wb.push_back({ off, r->w, r->h, r->vw, r->vh, r->vstride, r->gfmt, r->key, r->fmt, S.scale });
+            S.wb.push_back({ off, r->w, r->h, r->vw, r->vh, r->vstride, r->gfmt, r->key, r->fmt, r->sy });
         }
     }
     /* auto-exposure: the game reads the previous frame's luminance block (32x16 at (512,320) of the 768x384 U2U10U10U10 bloom/exposure atlas) on the CPU (FUN_8115e4a4);
@@ -1361,7 +1367,8 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
                 Program *pr = st == 0 ? vprog : (fp_on ? fprog : nullptr); if (!pr || !((pr->tex_used >> i) & 1)) continue;
                 const uint32_t *cw = st == 0 ? c.vtex[i] : c.ftex[i]; if (!(st == 0 ? c.vtex_set[i] : c.ftex_set[i])) continue;
                 TexInfo t; tex_parse(cw, t); uint32_t a, b2; if (!t.data || t.cube || find_rt(t.data, &a, &b2) != S.col) continue; selfsample = true;
-                int32_t rx0 = (int32_t)(a * S.sx), ry0 = (int32_t)(b2 * S.scale), rx1 = (int32_t)ceilf((a + t.width) * S.sx), ry1 = (int32_t)ceilf((b2 + t.height) * S.scale);
+                const float tx = S.col->sx, ty = S.col->sy;
+                int32_t rx0 = (int32_t)(a * tx), ry0 = (int32_t)(b2 * ty), rx1 = (int32_t)ceilf((a + t.width) * tx), ry1 = (int32_t)ceilf((b2 + t.height) * ty);
                 for (auto &w : S.written) if (w.x0 < rx1 && rx0 < w.x1 && w.y0 < ry1 && ry0 < w.y1) { hazard = true; break; }
             }
         }

@@ -5,8 +5,8 @@ from cfg import Decoder, CFGBuilder
 META = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'meta')
 
 
-def load_json(name):
-    p = os.path.join(META, name)
+def load_json(name, meta_dir):
+    p = os.path.join(meta_dir, name)
     if not os.path.exists(p):
         return None
     try:
@@ -21,7 +21,7 @@ def _int(x):
     return int(x, 0) if isinstance(x, str) else int(x)
 
 
-def load_imports(im):
+def load_imports(im, meta_dir=META):
     """stub_addr -> dict(nid, library, name, var). ELF module_info is authoritative; ghidra adds names."""
     imps = {}
     for e in im.imports:
@@ -29,7 +29,7 @@ def load_imports(im):
             imps[e['stub_addr']] = dict(e)
     names = {}
     for fn in ('imports.json', 'imports_raw.json'):
-        j = load_json(fn)
+        j = load_json(fn, meta_dir)
         if not j:
             continue
         for e in j:
@@ -44,8 +44,8 @@ def load_imports(im):
     return imps
 
 
-def load_jumptables():
-    j = load_json('jumptables.json')
+def load_jumptables(meta_dir):
+    j = load_json('jumptables.json', meta_dir)
     out = {}
     if not j:
         return out
@@ -59,12 +59,13 @@ def load_jumptables():
 
 
 class Discovery:
-    def __init__(self, im, verbose=True):
+    def __init__(self, im, verbose=True, *, meta_dir=META):
         self.im = im
         self.verbose = verbose
         self.dec = Decoder(im)
-        self.imports = load_imports(im)
-        self.jt = load_jumptables()
+        self.meta_dir = meta_dir
+        self.imports = load_imports(im, meta_dir)
+        self.jt = load_jumptables(meta_dir)
         self.stub_lo = min(self.imports) if self.imports else 0
         self.stub_hi = max(self.imports) + 16 if self.imports else 0
         # game code ends where the import stubs begin (.sceFStub follows .text)
@@ -95,6 +96,7 @@ class Discovery:
 
     def _plausible(self, a, thumb, maxn=48):
         """first straight-line run decodes without errors and contains no odd stuff"""
+        self.dec.trim_cache()
         n = 0
         while n < maxn:
             ins = self.dec.decode(a, thumb)
@@ -121,7 +123,7 @@ class Discovery:
                 self.add(e['addr'], 'export')
         for a in im.exidx_functions():
             self.add(a, 'exidx')
-        gh = load_json('functions.json')
+        gh = load_json('functions.json', self.meta_dir)
         if gh:
             for e in gh:
                 try:

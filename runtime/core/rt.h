@@ -74,12 +74,10 @@ const char *loader_func_name(uint32_t addr);                /* from meta/functio
 void        loader_load_symbols(const char *functions_json);
 
 /* ---------------- imports / dispatch ---------------- */
-void        imports_init(void);
+void        imports_init(const struct GuestFnEntry *functions, uint32_t count);
 const char *imports_name(uint32_t nid);
 void        imports_dump_recent(FILE *f);
 uint32_t    imports_trampoline(uint32_t nid);   /* guest address that calls the import (for fn pointers) */
-extern const struct GuestFnEntry g_func_table[];
-extern const uint32_t g_func_count;
 GuestFn     rt_lookup(uint32_t addr);
 RtImportFn  rt_import_prev(uint32_t nid);   /* implementation an override replaced (NULL if none) */
 
@@ -131,7 +129,7 @@ const char *io_data_root(void);
 /* ---------------- misc ---------------- */
 void        rt_set_meta_dir(const char *dir);
 const char *rt_meta_dir(void);
-void        crash_install(void);
+void        crash_install(const struct GuestFnEntry *functions, uint32_t count);
 void        rt_dump_context(const char *why);   /* guest regs + stack scan + stack strings to the log */
 void        log_open(const char *path);
 void        rt_note_missing(uint32_t target);

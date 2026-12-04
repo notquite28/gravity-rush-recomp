@@ -42,6 +42,13 @@ public class MainActivity extends NativeActivity {
 
     private static final String LOG_FILE_NAME = "gravityport.log";
     static final String EXTRA_GPU_DRIVER_ID = "gpu_driver_id";
+    static final String EXTRA_PREPARED_FPS = "prepared_fps";
+
+    private String[] preparedGameSpec() {
+        if (!BuildConfig.GR_BOOTSTRAP) return null;
+        int fps = getIntent().getIntExtra(EXTRA_PREPARED_FPS, 0);
+        return fps == 30 || fps == 60 ? GameBuild.find(this, fps) : null;
+    }
 
     // Called by the native game thread, not by the launcher.
     private String[] gpuDriverLoadSpec() {
@@ -144,7 +151,7 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        extractShaders();   // before the native thread starts
+        if (!BuildConfig.GR_BOOTSTRAP) extractShaders();
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyPerformanceHints();

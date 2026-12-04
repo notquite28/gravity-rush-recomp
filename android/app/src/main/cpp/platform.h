@@ -26,6 +26,9 @@ typedef struct GrSensorSnapshot {
 void gr_platform_get_snapshot(GrSensorSnapshot *out);
 void gr_platform_recenter_motion(const char *reason);
 const char *gr_platform_eboot_path(void);   /* <files>/eboot.bin.elf (decrypted ELF) */
+#ifdef GR_ANDROID_BOOTSTRAP
+const char *gr_platform_prepared_guest_path(int *fps);  /* NULL when preparation is unavailable */
+#endif
 int  gr_platform_has_game_data(void);
 int  gr_platform_has_window(void);
 void gr_platform_toast(const char *msg);

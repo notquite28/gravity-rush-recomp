@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/banner.webp" alt="Gravity Rush" width="100%">
-</p>
+# Gravity Rush static recompilation for Android and Windows
 
 <p align="center">
   <b>The PS Vita classic, running natively on Android phones and Windows PCs: no emulator.</b><br>
@@ -42,30 +40,19 @@ with improvements the Vita couldn't do.
 
 ## Status
 
-Work in progress. Tested so far:
+- The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. The Retroid Pocket 6 passed the opening cutscene at 60 fps after the timing fix; heavier scenes still drop below 60 fps.
+- The separate ARM64 bootstrap builds game code and shaders offline on the phone. A Retroid built, launched, and reused a cached 30 fps build. Fresh PKG import and a complete phone-side 60 fps build have not been retested in this variant.
+- 120 fps remains experimental and is not in either current dual-rate Android build.
 
-- ✅ Boots and plays through the early chapters on an S25+ and on Windows
-- ✅ Steady 60 fps on the phone; 120 fps mode works
-- ✅ Combat, projectiles and Kat's moves at the right speed at 60/120 fps
-- ✅ Widescreen HUD, markers, comic-style cutscenes
-- ✅ Launcher with settings, save slots, in-game menu
-- 🔧 Being fixed: some see-through effects on Adreno GPUs, pop-in, stick feel at 120 fps
-- ❔ Later chapters are untested: expect bugs
+See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
 
-Detailed per-area notes live in `meta/*_status.md`.
+## Game inputs and distribution
 
-## ⚠️ You must bring your own game
+Use your own legally obtained copy of *Gravity Rush*, PCSA00011 version 01.01. This repository does not ship the game dump, license, private key header, recompiled game code, or translated game shaders.
 
-This repository contains **no game files, no game code, no shaders and no keys**, and no
-pre-built APK is provided, since a built app contains code converted from the game.
+The standard Android APK includes game-derived code and shaders. The bootstrap APK generates those locally, but its current importer still compiles in console key material supplied at build time. Keep both APKs private. [BUILD.md](BUILD.md) lists the inputs and output boundaries for each build.
 
-To use it you need your **own legally obtained copy** of *Gravity Rush* (PCSA00011). Everything made from
-the game (the converted code, translated shaders, function tables) is produced on your machine from your copy by
-the tools here, and is never committed.
-
-This is a fan project. It is not affiliated with, endorsed by, or sponsored by Sony Interactive Entertainment.
-"PlayStation", "PS Vita" and "Gravity Rush" are trademarks of their owners. The banner is official promotional
-artwork © Sony Interactive Entertainment, shown for identification only.
+This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
 ---
 
@@ -96,101 +83,11 @@ artwork © Sony Interactive Entertainment, shown for identification only.
 
 ## Building
 
-### 1. Generate the game-derived parts (from your own dump)
+See [BUILD.md](BUILD.md) for the Windows build, the standard Android APK, the offline Android bootstrap, and the private CI workflow.
 
-1. Analyse `eboot.bin.elf` (Ghidra scripts in `meta/scripts/`, `tools/imports.py`) to produce `meta/functions.json`,
-   `meta/jumptables.json`, `meta/imports*.json` (git-ignored). NID tables: `meta/db.yml`, `runtime/core/nid_*`.
-2. `python recomp/main.py` (Python 3.11 + capstone; set `GR_ELF` to your ELF path) → `gen/*.c` (30 fps).
-   For 60/120 fps: `python tools/patches60.py`, then
-   `python recomp/main.py --patches meta/patches_60fps.json --stage 2 --out gen60s2` (or `patches_120fps.json` → `gen120`).
-3. `python shadertool/scan.py <Gravite.psarc> <eboot.bin.elf>` then `python shadertool/build_all.py` → SPIR-V
-   (needs glslang in `third_party/glslang`).
+## Credits
 
-### 2. Desktop (Windows)
-
-Requirements: CMake ≥ 3.20, Ninja, MinGW-w64 GCC (UCRT, e.g. WinLibs), Vulkan SDK/headers, SDL2 development files
-(`third_party/SDL2-*`), volk and Vulkan-Headers under `third_party/`. Fetch the AAC decoder with
-`powershell -ExecutionPolicy Bypass -File tools/fetch_aac.ps1`.
-
-```
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build          # -DGR_MAX_JOBS / -DGR_MAX_GEN_JOBS if the generated code exhausts RAM
-```
-
-Run `grport.exe` with `GR_APP_ROOT` pointing at your `ux0/app/PCSA00011` folder.
-
-### 3. Android
-
-Requirements: Android SDK + NDK 27.0.12077973, CMake 3.31, JDK 21.
-
-```
-./build_android.ps1            # or: cd android && ./gradlew assembleDebug -Pabis=arm64-v8a
-```
-
-Install the APK, then import your game from the launcher (or push your data with `adb`, see `meta/android_build.md`,
-which also lists the settings and debug switches).
-
-The launcher offers a frame rate only when its game library is installed. Arm64
-builds with driver support can use the System driver, import a trusted driver ZIP,
-or fetch the pinned Turnip v27 R2 ZIP from GitHub. The choice applies on the next
-Play and doesn't change the system driver or game saves.
-
-### Tagged Android builds on GitHub
-
-The workflow builds the `arm64-v8a` APK with stock 30 fps and patched 60 fps modes
-on a GitHub-hosted runner when you push an `android-v*` tag. You can also run
-**Android arm64 APK** manually from the Actions tab. It uploads only an encrypted APK.
-On a public fork the encrypted
-artifact is public; only the holder of the matching `age` identity can decrypt it.
-
-1. Make a private input directory with these files at its root:
-
-   ```text
-   eboot.bin.elf           # decrypted PCSA00011 01.01 ELF from your own copy
-   keys_private.h         # generated as described in meta/android_build.md §1.2
-   debug.keystore         # keep and reuse this one for future APK updates
-   meta/functions.json
-   meta/jumptables.json
-   ```
-
-   Include `meta/imports.json` and `meta/imports_raw.json` if you generated them.
-   The supported ELF contains all shaders. Keep `Gravite.psarc` out of the CI
-   bundle; it is needed on the device, not by this workflow.
-
-   To create the signing keystore once, run this inside the input directory:
-
-   ```sh
-   keytool -genkeypair -keystore debug.keystore -storetype PKCS12 \
-     -storepass android -keypass android -alias androiddebugkey \
-     -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug'
-   ```
-
-2. Archive the directory contents with
-   `tar -czf "$HOME/gr-inputs.tar.gz" -C /path/to/inputs .`.
-   Store the archive privately and set the repository Actions secret
-   `GR_ANDROID_INPUTS_URL` to a short-lived HTTPS download URL for it. Do not
-   commit or attach the archive to a public release.
-3. Run `age-keygen -o "$HOME/gr-android.agekey"` locally. Keep that identity file private
-   and set the repository Actions variable `GR_ANDROID_APK_RECIPIENT` to its
-   `age1...` public key. Enable Actions on the fork if prompted.
-4. Tag the commit containing the workflow and push to your fork:
-
-   ```sh
-   git tag android-v0.2.0
-   git push fork refs/tags/android-v0.2.0  # fork is the remote for your GitHub fork
-   ```
-
-5. Download and install after the run succeeds:
-
-   ```sh
-   gh run download RUN_ID -R OWNER/GRportStaticRecomp -n gravity-rush-arm64
-   age -d -i "$HOME/gr-android.agekey" -o gravity-rush-arm64.apk gravity-rush-arm64.apk.age
-   adb install -r gravity-rush-arm64.apk
-   adb shell am start -n com.gravityport.app/.LauncherActivity
-   ```
-
-   Import your own PCSA00011 01.01 `.pkg` and license in the launcher. The build
-   inputs archive does not replace the on-device import.
+This repository is based on [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp), originally developed by h5nlol and upstream contributors. The upstream project built the static recompiler, native Vita API runtime, shader translator, and Android importer. This derivative adds the dual-rate Android build, the Vulkan driver picker, the opening-cutscene and viewport fixes, and the on-device build path. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency credits and licensing.
 
 ## Repository layout
 

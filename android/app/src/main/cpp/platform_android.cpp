@@ -3,6 +3,8 @@
 
 #ifdef GR_HAVE_ADRENOTOOLS
 #include <adrenotools/driver.h>
+#endif
+#if defined(GR_HAVE_ADRENOTOOLS) || defined(GR_ANDROID_BOOTSTRAP)
 #include <string>
 #endif
 
@@ -197,6 +199,11 @@ char g_save_dir[1024] = {0};
 char g_ux0_dir[1024] = {0};
 int  g_has_game_data = 0;
 
+#ifdef GR_ANDROID_BOOTSTRAP
+std::string g_prepared_guest_path, g_prepared_shader_dir;
+int g_prepared_fps;
+#endif
+
 ASensorManager *g_sensor_mgr = nullptr;
 const ASensor *g_gyro_sensor = nullptr;
 const ASensor *g_accel_sensor = nullptr;
@@ -321,17 +328,47 @@ bool path_exists(const char *path) {
     return stat(path, &st) == 0;
 }
 
+#if defined(GR_HAVE_ADRENOTOOLS) || defined(GR_ANDROID_BOOTSTRAP)
+bool copy_string_field(JNIEnv *env, jobjectArray spec, jsize index, std::string &field) {
+    auto str = static_cast<jstring>(env->GetObjectArrayElement(spec, index));
+    if (!str) return false;
+    const char *utf = env->GetStringUTFChars(str, nullptr);
+    if (utf) {
+        field = utf;
+        env->ReleaseStringUTFChars(str, utf);
+    }
+    env->DeleteLocalRef(str);
+    return utf != nullptr;
+}
+#endif
+
+#ifdef GR_ANDROID_BOOTSTRAP
+void resolve_prepared_game_spec(JNIEnv *env, jobject activity, jclass main_class) {
+    g_prepared_fps = 0;
+    jmethodID get_spec = env->GetMethodID(main_class, "preparedGameSpec", "()[Ljava/lang/String;");
+    if (!get_spec) return;
+    auto spec = static_cast<jobjectArray>(env->CallObjectMethod(activity, get_spec));
+    if (!spec) return;
+    std::string fps;
+    bool valid = env->GetArrayLength(spec) == 3
+        && copy_string_field(env, spec, 0, g_prepared_guest_path)
+        && copy_string_field(env, spec, 1, g_prepared_shader_dir)
+        && copy_string_field(env, spec, 2, fps);
+    env->DeleteLocalRef(spec);
+    if (!valid || g_prepared_guest_path[0] != '/' || g_prepared_shader_dir[0] != '/') return;
+    if (fps == "30") g_prepared_fps = 30;
+    if (fps == "60") g_prepared_fps = 60;
+}
+#endif
+
 #ifdef GR_HAVE_ADRENOTOOLS
 struct DriverLoadSpec {
     std::string id, hook_dir, driver_dir, library;
 };
 DriverLoadSpec g_driver_spec;
 
-void resolve_driver_spec(JNIEnv *env, jobject activity, jclass concrete_class) {
-    jclass base_class = env->GetSuperclass(concrete_class); // MainActivity declares the private method.
-    if (!base_class) return;
-    jmethodID get_spec = env->GetMethodID(base_class, "gpuDriverLoadSpec", "()[Ljava/lang/String;");
-    env->DeleteLocalRef(base_class);
+void resolve_driver_spec(JNIEnv *env, jobject activity, jclass main_class) {
+    jmethodID get_spec = env->GetMethodID(main_class, "gpuDriverLoadSpec", "()[Ljava/lang/String;");
     if (!get_spec) return;
     auto spec = static_cast<jobjectArray>(env->CallObjectMethod(activity, get_spec));
     if (!spec) return;
@@ -340,14 +377,7 @@ void resolve_driver_spec(JNIEnv *env, jobject activity, jclass concrete_class) {
                                    &g_driver_spec.driver_dir, &g_driver_spec.library};
     if (count == 1 || count == 4) {
         for (jsize i = 0; i < count && !env->ExceptionCheck(); ++i) {
-            auto str = static_cast<jstring>(env->GetObjectArrayElement(spec, i));
-            if (!str) break;
-            const char *utf = env->GetStringUTFChars(str, nullptr);
-            if (utf) {
-                *fields[i] = utf;
-                env->ReleaseStringUTFChars(str, utf);
-            }
-            env->DeleteLocalRef(str);
+            if (!copy_string_field(env, spec, i, *fields[i])) break;
         }
     }
     env->DeleteLocalRef(spec);
@@ -389,9 +419,19 @@ void resolve_activity_paths(ANativeActivity *activity) {
             env->DeleteLocalRef(file_obj);
         }
     }
-#ifdef GR_HAVE_ADRENOTOOLS
+#if defined(GR_HAVE_ADRENOTOOLS) || defined(GR_ANDROID_BOOTSTRAP)
     if (env->ExceptionCheck()) env->ExceptionClear();
-    resolve_driver_spec(env, activity->clazz, act_cls);
+    jclass main_class = env->GetSuperclass(act_cls);  // MainActivity declares the private methods.
+    if (main_class) {
+#ifdef GR_HAVE_ADRENOTOOLS
+        resolve_driver_spec(env, activity->clazz, main_class);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+#endif
+#ifdef GR_ANDROID_BOOTSTRAP
+        resolve_prepared_game_spec(env, activity->clazz, main_class);
+#endif
+        env->DeleteLocalRef(main_class);
+    }
 #endif
     env->DeleteLocalRef(act_cls);
 
@@ -683,6 +723,19 @@ void gr_platform_init(struct android_app *app, int sensor_looper_id) {
             fclose(ef);
         }
     }
+#ifdef GR_ANDROID_BOOTSTRAP
+    if (g_prepared_fps) {
+        const char *shader_dir = g_prepared_shader_dir.c_str();
+        struct stat st;
+        if (stat(shader_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            gr_log(GR_LOG_ERROR, "Prepared shader directory is missing: %s", shader_dir);
+            g_prepared_fps = 0;
+        } else if (setenv("GR_SHADER_DIR", shader_dir, 1) != 0) {
+            gr_log(GR_LOG_ERROR, "Could not set prepared shader directory: %s", strerror(errno));
+            g_prepared_fps = 0;
+        }
+    }
+#endif
 #ifdef GR_HAVE_ADRENOTOOLS
     if (!g_driver_spec.id.empty()) unsetenv("GXM_OWN_LOADER");
 #endif
@@ -1278,6 +1331,13 @@ void gr_platform_on_cmd(struct android_app *app, int32_t cmd) {
 void gr_platform_set_sensor_ident(int id) { g_sensor_ident = id; }
 int gr_platform_has_window(void) { return g_window != nullptr; }
 const char *gr_platform_eboot_path(void) { return g_eboot_path; }
+#ifdef GR_ANDROID_BOOTSTRAP
+const char *gr_platform_prepared_guest_path(int *fps) {
+    if (!g_prepared_fps) return nullptr;
+    *fps = g_prepared_fps;
+    return g_prepared_guest_path.c_str();
+}
+#endif
 
 /* ================= platform.h implementation ================= */
 const char *plat_app_root(void)  { return g_app_root; }

@@ -186,7 +186,8 @@ struct VertexProgram {
     uint16_t stream_stride[GXM_MAX_STREAMS] = {0};
 };
 struct FragmentProgram { uint32_t id = 0; Program *prog = nullptr; Program *vprog = nullptr; BlendInfo blend; uint32_t out_fmt = 0, msaa = 0; };
-struct RenderTargetObj { uint32_t w = 960, h = 544, flags = 0; };
+enum { GXM_MULTISAMPLE_4X = 2, GXM_COLOR_SCALE_NONE = 0 };
+struct RenderTargetObj { uint32_t w = 960, h = 544, flags = 0, samples = 0; };
 
 struct StencilState { uint32_t func = 0x0E000000u, fail = 0, zfail = 0, zpass = 0; uint8_t cmask = 0xFF, wmask = 0xFF; uint32_t ref = 0; };
 
@@ -219,7 +220,8 @@ struct Ctx {
 /* Vulkan backend interface (gxm_vk.cpp)                                                             */
 /* ------------------------------------------------------------------------------------------------ */
 struct SurfaceDesc {                      /* decoded SceGxmColorSurface */
-    uint32_t data = 0, width = 0, height = 0, stride = 0, format = 0, type = 0, gamma = 0; bool valid = false;
+    uint32_t data = 0, width = 0, height = 0, stride = 0, format = 0, type = 0, gamma = 0, scale_mode = GXM_COLOR_SCALE_NONE;
+    bool valid = false;
 };
 struct DepthDesc {
     uint32_t format = 0, type = 0, stride = 0, depth_data = 0, stencil_data = 0, flags = 0; float bg_depth = 1.0f; uint8_t bg_stencil = 0; bool valid = false;

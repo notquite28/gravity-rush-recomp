@@ -43,6 +43,7 @@ prompts/
 meta/agent_*.log
 meta/vita_reference.md
 PROGRESS.md
+!/PROGRESS.md
 tools/bakeoff.py
 tools/bakeoff_check.py
 
@@ -82,6 +83,10 @@ meta/feedback_s25_1.md
 
 # --- Sony key material for the importer: NEVER commit (use keys_example.h as the template) ---
 android/app/src/main/cpp/import/keys_private.h
+*.keystore
+*.jks
+*.rif
+*.age
 
 # tester data, private notes, scratch (added 2026-11-29)
 meta/tester/
