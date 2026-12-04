@@ -141,7 +141,6 @@ artifact is public; only the holder of the matching `age` identity can decrypt i
 
    ```text
    eboot.bin.elf           # decrypted PCSA00011 01.01 ELF from your own copy
-   Gravite.psarc
    keys_private.h         # generated as described in meta/android_build.md §1.2
    debug.keystore         # keep and reuse this one for future APK updates
    meta/functions.json
@@ -149,6 +148,9 @@ artifact is public; only the holder of the matching `age` identity can decrypt i
    ```
 
    Include `meta/imports.json` and `meta/imports_raw.json` if you generated them.
+   The supported ELF contains all shaders. Keep `Gravite.psarc` out of the CI
+   bundle; it is needed on the device, not by this workflow.
+
    To create the signing keystore once, run this inside the input directory:
 
    ```sh

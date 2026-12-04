@@ -1,9 +1,9 @@
 """Collect GXP shader blobs.
-  scan.py <Gravite.psarc> <eboot.bin.elf>
-Scans every PSARC member (decompressed) and the decrypted eboot ELF for 'GXP\0' blobs; unique blobs are stored in
-corpus/<sha1[:16]>.gxp and listed in corpus/index.json (type, size, guest vaddr in eboot, params summary).
+  scan.py [Gravite.psarc] eboot.bin.elf
+Scans the decrypted eboot ELF and optionally every decompressed PSARC member for 'GXP\0' blobs.
+Unique blobs are stored in corpus/<hash>.gxp and listed in corpus/index.json.
 Game data itself is never copied (only the shader blobs, which are also not to be committed)."""
-import sys, struct, hashlib, json, os
+import argparse, struct, json, os
 import gxp as G
 from psarc import Psarc
 
@@ -55,10 +55,11 @@ def main(psarc_path, elf_path, out='corpus'):
                            flags=g.flags, pa=g.h['pa_regs'], sa=g.h['sa_regs'], temp=g.h['temp1'], phases=g.h['phases'])
         seen[h]['sources'].append(src)
         if va is not None: seen[h]['vaddrs'].append(va)
-    p = Psarc(psarc_path)
-    for i, n in enumerate(p.names, 1):
-        d = p.read(i)
-        for o, s in blobs(d): add(d[o:o + s], f'{os.path.basename(psarc_path)}:{n}@{o:#x}')
+    if psarc_path is not None:
+        p = Psarc(psarc_path)
+        for i, n in enumerate(p.names, 1):
+            d = p.read(i)
+            for o, s in blobs(d): add(d[o:o + s], f'{os.path.basename(psarc_path)}:{n}@{o:#x}')
     e = open(elf_path, 'rb').read()
     for o, s in blobs(e): add(e[o:o + s], f'eboot@{o:#x}', elf_vaddr(e, o))
     json.dump(sorted(seen.values(), key=lambda x: x['hash']), open(f'{out}/index.json', 'w'), indent=1)
@@ -67,4 +68,8 @@ def main(psarc_path, elf_path, out='corpus'):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2])
+    parser = argparse.ArgumentParser(description="Extract GXP shaders from a Vita game dump.")
+    parser.add_argument("psarc", nargs="?", help="optional game archive to scan")
+    parser.add_argument("elf", help="decrypted eboot ELF")
+    args = parser.parse_args()
+    main(args.psarc, args.elf)

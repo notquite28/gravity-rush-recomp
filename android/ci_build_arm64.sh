@@ -18,7 +18,7 @@ build_step() {
 [[ $# == 1 ]] || fail "Usage: bash android/ci_build_arm64.sh INPUT_DIRECTORY"
 inputs=$(realpath "$1")
 cd "$(dirname "$0")/.."
-for file in eboot.bin.elf Gravite.psarc keys_private.h debug.keystore meta/functions.json meta/jumptables.json; do
+for file in eboot.bin.elf keys_private.h debug.keystore meta/functions.json meta/jumptables.json; do
     [[ -s "$inputs/$file" ]] || fail "Missing private build input: $file"
 done
 
@@ -41,7 +41,8 @@ build_step 'Recompiling stock 30 fps game code' python recomp/main.py --elf "$in
 [[ -s gen/func_table.c ]] || fail 'Recompiler did not generate the game function table.'
 (
     cd shadertool
-    build_step 'Scanning the game for shaders' python scan.py "$inputs/Gravite.psarc" "$inputs/eboot.bin.elf"
+    # The verified PCSA00011 01.01 ELF contains the entire shader corpus.
+    build_step 'Scanning the game ELF for shaders' python scan.py "$inputs/eboot.bin.elf"
     build_step 'Translating shaders to SPIR-V' python build_all.py
 )
 python - <<'PY'
