@@ -51,17 +51,23 @@ jobs:
       - name: Install build tools and dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y age glslang-tools ninja-build
+          sudo apt-get install -y age ninja-build
           python -m pip install capstone==5.0.6
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.31.6'
+          archive="$RUNNER_TEMP/glslang.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+            https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz
+          printf '2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  %s\n' "$archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/glslang"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/glslang"
           git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/zeux/volk.git third_party/volk
           git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/KhronosGroup/Vulkan-Headers.git third_party/Vulkan-Headers
           pwsh -NoProfile -File tools/fetch_aac.ps1
       - name: Build and verify arm64 APK
         id: apk
         env:
-          GLSLANG: glslangValidator
+          GLSLANG: ${{ runner.temp }}/glslang/bin/glslang
           GR_PRIVATE_BUILD_LOG: ${{ runner.temp }}/gr-build.log
         run: |
           umask 077
