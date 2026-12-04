@@ -130,6 +130,60 @@ Requirements: Android SDK + NDK 27.0.12077973, CMake 3.31, JDK 21.
 Install the APK, then import your game from the launcher (or push your data with `adb`, see `meta/android_build.md`,
 which also lists the settings and debug switches).
 
+### Tagged Android builds on GitHub
+
+The workflow builds the stock 30 fps `arm64-v8a` APK on a GitHub-hosted runner when
+you push an `android-v*` tag. You can also run **Android arm64 APK** manually from
+the Actions tab. It uploads only an encrypted APK. On a public fork the encrypted
+artifact is public; only the holder of the matching `age` identity can decrypt it.
+
+1. Make a private input directory with these files at its root:
+
+   ```text
+   eboot.bin.elf           # decrypted PCSA00011 01.01 ELF from your own copy
+   Gravite.psarc
+   keys_private.h         # generated as described in meta/android_build.md §1.2
+   debug.keystore         # keep and reuse this one for future APK updates
+   meta/functions.json
+   meta/jumptables.json
+   ```
+
+   Include `meta/imports.json` and `meta/imports_raw.json` if you generated them.
+   To create the signing keystore once, run this inside the input directory:
+
+   ```sh
+   keytool -genkeypair -keystore debug.keystore -storetype PKCS12 \
+     -storepass android -keypass android -alias androiddebugkey \
+     -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug'
+   ```
+
+2. Archive the directory contents with
+   `tar -czf "$HOME/gr-inputs.tar.gz" -C /path/to/inputs .`.
+   Store the archive privately and set the repository Actions secret
+   `GR_ANDROID_INPUTS_URL` to a short-lived HTTPS download URL for it. Do not
+   commit or attach the archive to a public release.
+3. Run `age-keygen -o "$HOME/gr-android.agekey"` locally. Keep that identity file private
+   and set the repository Actions variable `GR_ANDROID_APK_RECIPIENT` to its
+   `age1...` public key. Enable Actions on the fork if prompted.
+4. Tag the commit containing the workflow and push to your fork:
+
+   ```sh
+   git tag android-v0.2.0
+   git push fork refs/tags/android-v0.2.0  # fork is the remote for your GitHub fork
+   ```
+
+5. Download and install after the run succeeds:
+
+   ```sh
+   gh run download RUN_ID -R OWNER/GRportStaticRecomp -n gravity-rush-arm64
+   age -d -i "$HOME/gr-android.agekey" -o gravity-rush-arm64.apk gravity-rush-arm64.apk.age
+   adb install -r gravity-rush-arm64.apk
+   adb shell am start -n com.gravityport.app/.LauncherActivity
+   ```
+
+   Import your own PCSA00011 01.01 `.pkg` and license in the launcher. The build
+   inputs archive does not replace the on-device import.
+
 ## Repository layout
 
 | Folder | What's inside |

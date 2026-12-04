@@ -4,7 +4,7 @@ usage: python build_all.py [-j N] [--no-opt]
 import glob, json, os, subprocess, sys, hashlib, concurrent.futures as cf, time
 import program, gxp as G
 HERE = os.path.dirname(os.path.abspath(__file__))
-GLSLANG = os.path.join(HERE, '..', 'third_party', 'glslang', 'bin', 'glslang.exe')
+GLSLANG = os.environ.get('GLSLANG') or os.path.join(HERE, '..', 'third_party', 'glslang', 'bin', 'glslang.exe')
 FORMAT_VERSION = 1
 
 
