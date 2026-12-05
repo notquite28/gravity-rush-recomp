@@ -1,4 +1,4 @@
-name: Android bootstrap release candidate
+name: Android GitHub release draft
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'notquite28/GRportStaticRecomp-Android' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1484096558' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -31,7 +31,7 @@ jobs:
       - name: Install build tools and stage the offline kit
         run: |
           sudo apt-get update
-          sudo apt-get install -y age ninja-build patchelf
+          sudo apt-get install -y ninja-build patchelf
           python -m pip install capstone==5.0.9
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.31.6'
@@ -66,22 +66,22 @@ jobs:
           badging=$("$tools/aapt" dump badging "$apk")
           [[ "$badging" == "package: name='com.gravityport.app.bootstrap' versionCode="* ]]
           [[ "$badging" != *application-debuggable* ]]
+          python android/tools/verify_bootstrap_apk.py "$apk" "$RUNNER_TEMP/gr-kit"
           version=$(awk -F"'" '/^package: / {print $6}' <<< "$badging")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           printf 'RELEASE_TAG=bootstrap-v%s\n' "$version" >> "$GITHUB_ENV"
-      - name: Encrypt the signed APK for the owner
-        env:
-          APK_RECIPIENT: ${{ vars.GR_ANDROID_APK_RECIPIENT }}
-        run: |
-          [[ "$APK_RECIPIENT" == age1* ]]
-          cd "$RUNNER_TEMP"
-          age -r "$APK_RECIPIENT" -o gravity-rush-bootstrap-arm64.apk.age gravity-rush-bootstrap-arm64.apk
-          sha256sum gravity-rush-bootstrap-arm64.apk.age > gravity-rush-bootstrap-arm64.apk.age.sha256
-      - name: Attach the signed APK to an unpublished draft release
+      - name: Draft the release with the standalone APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          source="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Gravity Rush Android bootstrap ${RELEASE_TAG#bootstrap-v}" \
-            --notes 'Private test build. Import a decrypted PCSA00011 01.01 ZIP as described in BUILD.md. Not for public redistribution.' \
-            "$RUNNER_TEMP/gravity-rush-bootstrap-arm64.apk.age" "$RUNNER_TEMP/gravity-rush-bootstrap-arm64.apk.age.sha256"
+            --title "Gravity Rush Android ${RELEASE_TAG#bootstrap-v}" \
+            --notes "$(cat <<EOF
+          Install \`gravity-rush-bootstrap-arm64.apk\` on an ARM64 Android device. It includes no game files or Vita keys.
+          Import your own PCSA00011 v01.01 dump using the [import guide]($source/BUILD.md#offline-android-bootstrap).
+
+          Before publishing this draft, verify first Play from an empty game cache and provide the [corresponding sources and notices]($source/THIRD_PARTY_NOTICES.md#offline-android-bootstrap-toolchain).
+          EOF
+          )" \
+            "$RUNNER_TEMP/gravity-rush-bootstrap-arm64.apk"

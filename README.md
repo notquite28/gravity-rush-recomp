@@ -47,7 +47,7 @@ with improvements the Vita couldn't do.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
 - **Offline, key-free Android bootstrap.** Import an owned, already-decrypted dump and build game code and shaders on the phone. The APK includes neither the key-bearing importer nor precompiled game output. The preparation screen shows the current step plus completed function, source-file, and shader counts as those totals become available.
 - **Self-contained game-code discovery.** The bootstrap resolves bounded jump tables from the ELF, caps the instruction decoder cache, and finds shader data without needing Ghidra sidecars or an extracted asset archive during the build.
-- **Android CI.** The standard build stays private. The bootstrap workflow checks that the APK contains no game payload, signs it with the existing update key, and attaches an encrypted candidate to a draft release.
+- **Android CI.** The release workflow audits and signs one installable ARM64 APK and attaches it to a draft GitHub release. The standard developer build stays private.
 
 ## Status
 
@@ -61,9 +61,9 @@ See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding w
 
 Use your own legally obtained copy of *Gravity Rush*, PCSA00011 version 01.01. This repository does not ship the game dump, license, private key header, recompiled game code, or translated game shaders.
 
-The standard Android APK includes game-derived code, shaders, and a key-bearing PKG importer. It is not offered for download. The bootstrap APK contains none of those: it takes a ZIP with your own decrypted `eboot.bin.elf`, `Gravite.psarc`, and original `args.txt`, and builds the game on the phone.
+The only APK intended for [GitHub Releases](https://github.com/notquite28/gravity-rush-recomp/releases) is `gravity-rush-bootstrap-arm64.apk`. It includes both 30 and 60 fps modes, but no game files, Vita keys, or prebuilt game output. The standard build is for private development and is never a release download.
 
-The source is public, but there is no publicly downloadable APK yet. The signed 0.3.0 candidate is in an encrypted draft, not an installable download on the public Releases page. See [BUILD.md](BUILD.md) to build locally and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the toolchain redistribution review.
+See the [import guide](BUILD.md#offline-android-bootstrap) for game file requirements. Release drafts are not public downloads.
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 

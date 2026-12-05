@@ -1,4 +1,4 @@
-name: Android arm64 APK
+name: Android private developer build
 
 on:
   push:
