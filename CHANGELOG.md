@@ -1,0 +1,17 @@
+# Android bootstrap changelog
+
+## Unreleased
+
+- Download and install bootstrap updates from **App → Check for updates**. The launcher verifies the APK before opening Android's installer for confirmation. Install the first updater-enabled build manually over 0.3.6.
+- A failed download clears the old release offer so the next attempt checks GitHub again. If Android stops the launcher before installation, reopen it and download the update again.
+- The performance overlay shows frame pacing, 1% low FPS, and the active Vulkan driver. GPU work is shown separately from the full queue span. Performance CSV exports include 1% low FPS and both GPU measurements.
+- The performance sampler keeps a full five-second window at 120 fps in experimental builds. The public bootstrap still offers only 30 and 60 fps.
+- The in-game settings cog is smaller and more translucent, with the same touch target.
+
+## [0.3.6](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.6) - 2026-12-05
+
+Android version code: `9`.
+
+- A permanent top-right cog opens the in-game menu without a long Back gesture. Recenter and Share Log moved into the menu.
+- Install over the existing bootstrap to keep game data, saves, settings, and compatible 0.3.5 game and shader caches.
+- The 60 fps in-engine cutscene timing bug remains. Use 30 fps pending a fix.

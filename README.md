@@ -60,6 +60,7 @@ with improvements the Vita couldn't do.
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
+See the [Android bootstrap changelog](CHANGELOG.md) for release summaries.
 
 ## Game inputs and distribution
 
