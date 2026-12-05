@@ -131,8 +131,9 @@ The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, 
 
 Bootstrap 0.3.8 restores both measured in-engine opening camera intervals at
 60 fps without changing movie playback speed. The first **Play** after updating
-rebuilds the guest library and keeps compatible shaders and saves. Use 30 fps
-on builds through 0.3.7 to avoid the opening speedup. See [the Retroid replay
+from 0.3.7 rebuilds the guest library and translates shaders again because both
+cache keys changed. Imported game data and saves stay in place. Use 30 fps on
+builds through 0.3.7 to avoid the opening speedup. See [the Retroid replay
 and its limits](meta/fps60_status.md).
 
 Updating from the Vita3K-source download build? Install over the old APK without clearing data. When **Reuse the previous game build?** appears, choose **Reuse** only if the existing game was built by that version. The old cache does not record its build inputs. If there is no compatible, complete candidate, only missing or changed parts are built. If the native loader rejects a prepared game library, the next **Play** rebuilds that library and keeps compatible shaders and saves.

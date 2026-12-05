@@ -6,8 +6,8 @@ This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlo
 
 Android version code 11. The 60 fps timing patch fixes the two measured opening
 camera intervals. The performance overlay has three detail levels and Off.
-Updating in place preserves data and saves. The next Play rebuilds the guest
-library and reuses compatible shaders.
+Updating in place preserves data and saves. Both cache keys differ from the
+published 0.3.7 APK, so the next Play rebuilds game code and shaders.
 
 ## Bootstrap 0.3.6
 
