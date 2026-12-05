@@ -10,7 +10,7 @@ Use an owned *Gravity Rush* PCSA00011 01.01 dump. The executable is the decrypte
 | Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, Python/Capstone, Clang/lld, glslang, and build scripts. No key-bearing importer or game-derived output. |
 | Windows | MinGW-w64 with SDL2 and Vulkan | Executable with compiled game code. Launch with the owned app directory and ELF. |
 
-The APK builds share a Gradle output filename but have different app IDs. Save separate copies. The standard APK contains private material and must stay private. The key-free bootstrap stays private pending device verification and review of bundled toolchain redistribution terms.
+The APK builds have separate app IDs. The standard APK contains private material and must stay private. The key-free bootstrap has public source, but its signed release candidate is encrypted and unpublished while bundled toolchain redistribution is under review.
 
 ## Common dependencies
 
@@ -63,6 +63,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.gravityport.app.bootstrap/com.gravityport.app.LauncherActivity
 ```
 
+This debug build uses your local debug certificate. If you already installed an APK signed by the project's update key, use a build with that same signer to upgrade it; Android will reject a differently signed APK.
+
 Put `eboot.bin.elf`, `Gravite.psarc`, and the original `args.txt` at the ZIP root, not in a containing folder. The launcher checks all three files against the supported dump. `args.txt` controls the game's startup region; without it the game can abort before the title screen. The four optional `sysdata/` PNGs are `icon.png`, `icon_autosave.png`, `icon_empty.png`, and `screenshot_overlay.png`. Do not include other files. After staging the required files in `dump_dir`:
 
 ```sh
@@ -100,8 +102,10 @@ cmake --build build --target grport
 
 ## Signing, verification, and CI
 
-- A local bootstrap `assembleRelease` produces `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Run `python android/tools/verify_bootstrap_apk.py APK "$kit"` to check for unexpected assets, native libraries, and compiled guest symbols. Sign with Android `apksigner` using the existing bootstrap update key. Keep that key out of the source tree.
+- For a local release, run `(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")`. It produces `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Run `python android/tools/verify_bootstrap_apk.py APK "$kit"` before signing. It rejects unexpected assets and native libraries, including compiled guest code and the game importer.
 - On the device, check `fps=` for the loaded mode, `PERF fps:` for presentation rate, and `Vulkan driver:` for the active driver. `adb logcat -d -s GravityPort` reads recent messages. Test a second Play for bootstrap cache reuse. For Vulkan changes, `runtime/gxm/test/` provides a pixel test; see [AGENTS.md](AGENTS.md).
-- The **Android bootstrap release candidate** workflow builds the non-debuggable bootstrap without downloading game files. It signs with the existing update key (`GR_BOOTSTRAP_SIGNING_KEYSTORE_B64` secret), checks the pinned signer (`GR_BOOTSTRAP_CERT_SHA256` variable), and attaches an Age-encrypted APK and checksum to an unpublished `bootstrap-v*` release. Only builds with the same application ID and signer can update in place. The standard app and locally self-signed builds are separate.
+- `.github/workflows/android-bootstrap.yml` builds without any game files, signs with `GR_BOOTSTRAP_SIGNING_KEYSTORE_B64`, checks `GR_BOOTSTRAP_CERT_SHA256`, and encrypts to `GR_ANDROID_APK_RECIPIENT`. The unpublished `bootstrap-v*` release contains `.apk.age` and its SHA-256 checksum, not a public APK. The owner can verify with `sha256sum -c`, decrypt with `age -d -i IDENTITY -o OUTPUT.apk INPUT.apk.age`, then verify the decrypted APK with `apksigner verify --print-certs`.
+- In-place updates require `com.gravityport.app.bootstrap`, the same signing certificate, and a version code that is not lower than the installed one. APK updates rebuild the game cache, but do not remove saved games. Keep the signing key and Age identity out of source and release assets.
+- Staging copies third-party notices into `assets/build-tool-licenses/`. Before distributing a binary, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for corresponding-source and NDK checks that remain open.
 - `.github/workflows/android.yml` builds the **standard** APK on `android-v*` tags or manual dispatch. It needs `GR_ANDROID_INPUTS_URL` as a private HTTPS input-archive secret and `GR_ANDROID_APK_RECIPIENT` as an `age` public recipient variable. It uploads encrypted `gravity-rush-arm64.apk.age` or encrypted diagnostics, not a release APK. Keep the corresponding Age identity local. Do not configure secrets or dispatch builds on another repository without authorization.
-- Do not commit or attach game packages, extracted dumps, license files, key headers, keystores, generated C and metadata, shader caches, APKs, private build logs, or CI input bundles. Ignore rules are a backstop, not an audit.
+- Keep game packages, extracted dumps, game license files, key headers, keystores, generated C and metadata, shader caches, plaintext APKs, private build logs, and CI input bundles out of commits and releases. Ignore rules are a backstop, not an audit.

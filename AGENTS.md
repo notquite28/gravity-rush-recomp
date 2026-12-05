@@ -48,13 +48,13 @@ python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 -
 - `runtime/guest.h`, `runtime/core/rt_export.h`, `runtime/core/boot.c`: guest ABI, import adapters, and startup. `DESIGN.md` explains the contracts; prefer current source for details.
 - `runtime/gxm/SHADER_ABI.md`: shader bindings and reflection contract. `recomp/README.md`: emitter interface and generation options.
 - `CMakeLists.txt`, `android/app/build.gradle`, `android/app/src/main/cpp/CMakeLists.txt`: active build configuration. `LauncherActivity.java` and native `main.cpp` under `android/app/src/main/` are the Android entry points; `desktop/main.c` is the Windows entry point.
-- `android/ci_build_arm64.sh`, `.github/workflows/android.yml`: current Android packaging. Don't use `android/package_apk.sh` to verify FPS variants; it can substitute libraries under missing variant names.
+- `android/ci_build_arm64.sh` and `.github/workflows/android.yml` package the private standard APK. `.github/workflows/android-bootstrap.yml`, `android/tools/stage_bootstrap.py`, and `android/tools/verify_bootstrap_apk.py` build and audit the key-free ARM64 candidate. Don't use `android/package_apk.sh` to verify FPS variants; it can substitute libraries under missing variant names.
 
 ## Runtime/tooling preferences
 
 Use C11/C++17, CMake and Ninja, Python 3 with Capstone for recompilation, and glslang for shaders. There is no Node or Bun toolchain. GXM needs volk and Vulkan-Headers; media uses FAAD2 via `tools/fetch_aac.ps1`. For Android use the Gradle wrapper, JDK 21, SDK 35, build-tools 35.0.0, NDK 27.0.12077973, and CMake 3.31.6.
 
-Keep dumps, licenses, keys, keystores, generated C and metadata, translated shaders, plaintext APKs, and private logs out of commits and releases. Ignore rules are not exhaustive. The CI workflow encrypts APKs and build diagnostics; do not publish or dispatch builds without authorization.
+Keep game dumps, game licenses, keys, keystores, generated C and metadata, translated shaders, plaintext APKs, and private logs out of commits and releases. Ignore rules are not exhaustive. CI encrypts the APK before creating a draft. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for toolchain redistribution requirements; do not publish or dispatch builds without authorization.
 
 ## Testing & QA
 

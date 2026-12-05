@@ -28,12 +28,27 @@ under GPLv2-or-later.
 | SDL2 2.32.x | https://libsdl.org | zlib |
 | volk | https://github.com/zeux/volk | MIT |
 | Vulkan-Headers | https://github.com/KhronosGroup/Vulkan-Headers | Apache-2.0 OR MIT |
-| glslang (offline shader tooling only) | https://github.com/KhronosGroup/glslang | BSD-3-Clause / Apache-2.0 (components) |
+| glslang (offline shader tool; embedded in the bootstrap) | https://github.com/KhronosGroup/glslang | BSD-3-Clause / Apache-2.0 (components) |
 | Android NDK (`android_native_app_glue`) | Android Open Source Project | Apache-2.0 |
 | androidx.core 1.15.0 | Google / AOSP | Apache-2.0 |
 | Unicorn (test harness only, `recomp/test/`) | https://www.unicorn-engine.org | GPL-2.0-only (used as an external test dependency, not distributed) |
 | libadrenotools (Android arm64) | https://github.com/bylaws/libadrenotools/tree/8fae8ce254dfc1344527e05301e43f37dea2df80 | BSD-2-Clause (APK asset `adrenotools-LICENSE.txt`) |
 | liblinkernsbypass (Android arm64) | https://github.com/bylaws/liblinkernsbypass/tree/aa3975893d83ef1bc84c321ec60c65fbf1287887 | BSD-2-Clause (same APK asset) |
+
+## Offline Android bootstrap toolchain
+
+[`android/tools/bootstrap-termux.lock`](android/tools/bootstrap-termux.lock) pins the ARM64 Termux packages by SHA-256. The bootstrap changes ELF dependency names and removes RPATHs before packaging; [`android/tools/stage_bootstrap.py`](android/tools/stage_bootstrap.py) records those changes. Notices from the packages, the shared Termux license bundle, and the Android NDK ship under `assets/build-tool-licenses/`. Clang and LLD share the `libllvm` notice; the ncurses UI libraries share the `ncurses` notice.
+
+| Shipped component | Source reference for the pinned version |
+|---|---|
+| GNU gdbm 1.26-1 (GPL-3.0) | [Termux recipe and patches](https://github.com/termux/termux-packages/tree/afe7bbe773cc8275e2c1a180d566c5ccb46aa3d7/packages/gdbm) |
+| GNU Readline 8.3.6 (GPL-3.0) | [Termux recipe and patches](https://github.com/termux/termux-packages/tree/afe7bbe773cc8275e2c1a180d566c5ccb46aa3d7/packages/readline), including the six upstream patches listed in the recipe |
+| GNU libiconv 1.19.1 (LGPL-2.1 / GPL-3.0) and XZ liblzma 5.8.5 (LGPL-2.1 / GPL-2.0 / GPL-3.0) | [libiconv recipe and patches](https://github.com/termux/termux-packages/tree/afe7bbe773cc8275e2c1a180d566c5ccb46aa3d7/packages/libiconv), [liblzma recipe and patches](https://github.com/termux/termux-packages/tree/afe7bbe773cc8275e2c1a180d566c5ccb46aa3d7/packages/liblzma) |
+| Zstandard 1.6.0 | [Termux recipe](https://github.com/termux/termux-packages/tree/afe7bbe773cc8275e2c1a180d566c5ccb46aa3d7/packages/zstd) identifies GPL-2.0; [upstream](https://github.com/facebook/zstd/tree/v1.6.0) provides BSD and GPL license files. |
+| LLVM, Clang and LLD 21.1.8-3 | [Termux LLVM recipe and split-package scripts](https://github.com/termux/termux-packages/tree/afe7bbe773cc8275e2c1a180d566c5ccb46aa3d7/packages/libllvm) |
+| Android sysroot headers and API 29 link inputs, Clang resource headers and compiler builtins | Android NDK 27.0.12077973 ([r27c source tree](https://android.googlesource.com/platform/ndk/+/refs/tags/ndk-r27c/)). Its installed `clang_source_info.md` identifies [LLVM base `3c92011`](https://github.com/llvm/llvm-project/tree/3c92011b600bdf70424e2547594dd461fe411a41) and [Android patches `5ab132b`](https://android.googlesource.com/toolchain/llvm_android/+/5ab132bd1afa945695853fa093dfcc839e45f97c/patches/). Termux's packaged libc++ separately comes from NDK r30. |
+
+Matching source recipes are leads, not a complete corresponding-source offer. Before distributing the APK, confirm the exact source and patches for the shipped binaries, provide durable corresponding-source access alongside them where required, and confirm the licenses for the exact NDK files copied into the APK under [Android SDK terms §§3.4–3.5](https://developer.android.com/studio/terms).
 
 ## Derived data and attribution
 

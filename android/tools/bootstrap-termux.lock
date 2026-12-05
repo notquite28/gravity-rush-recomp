@@ -22,5 +22,6 @@ f44bbfdc3d42ec0217bffa978309390e59cea5a48a9a83226d4a496c42ad0b99  pool/main/n/nc
 a2fb7856875e63ef6b90442752e05974813372c3ca86d2513a78ea43c67a0f8b  pool/main/o/openssl/openssl_1:3.6.5_aarch64.deb
 3564566fe6a74a2c3ddfb4787884f31ec3788fbb7d42b54fa6364be80a3a7b61  pool/main/p/python/python_3.14.10-2_aarch64.deb
 616cc73009bc0223f61caed8dd09455714455aa5ea5e180126e2f69c4c775136  pool/main/r/readline/readline_8.3.6_aarch64.deb
+a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9  pool/main/t/termux-licenses/termux-licenses_2.2_all.deb
 e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e  pool/main/z/zlib/zlib_1.4_aarch64.deb
 c487af7d68664585cc5187330acc7a7a054614cb742fcbb1d8a62e214bb3368a  pool/main/z/zstd/zstd_1.6.0_aarch64.deb

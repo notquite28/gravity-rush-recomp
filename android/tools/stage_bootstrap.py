@@ -132,6 +132,23 @@ def stage_ndk(ndk, tools):
     shutil.copyfile(resource / builtins, dest)
 
 
+def stage_notices(roots, ndk, notices):
+    notices.mkdir()
+    shared = roots['termux-licenses'] / 'share/LICENSES'
+    for name, root in roots.items():
+        for p in sorted((root / 'share/doc' / name).glob('*')):
+            if not any(tag in p.name.lower() for tag in ('license', 'copyright', 'copying')):
+                continue
+            source = p
+            if p.is_symlink():
+                target = p.resolve().relative_to((root / 'share/LICENSES').resolve())
+                source = shared / target
+            shutil.copyfile(source, notices / f'{name}-{p.name}')
+    for name in ('NOTICE', 'NOTICE.toolchain'):
+        shutil.copyfile(ndk / name, notices / f'android-ndk-{name}')
+    shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', notices / 'THIRD_PARTY_NOTICES.md')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--ndk', required=True, type=Path)
@@ -161,12 +178,7 @@ def main():
         native_libs(roots, native, python, args.patchelf)
         add_sources(tools)
         stage_ndk(args.ndk, tools)
-        licenses = assets / 'build-tool-licenses'
-        licenses.mkdir()
-        for name, root in roots.items():
-            for p in (root / 'share/doc' / name).glob('*'):
-                if p.is_file() and ('license' in p.name.lower() or 'copyright' in p.name.lower()):
-                    shutil.copyfile(p, licenses / f'{name}-{p.name}')
+        stage_notices(roots, args.ndk, assets / 'build-tool-licenses')
         shutil.copyfile(HERE / 'bootstrap-termux.lock', assets / 'bootstrap-termux.lock')
         shutil.copyfile(ROOT / 'android/app/src/main/assets/adrenotools-LICENSE.txt', assets / 'adrenotools-LICENSE.txt')
         shutil.copyfile(tools / 'elf.sha256', assets / 'elf.sha256')
