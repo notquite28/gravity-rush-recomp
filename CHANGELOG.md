@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.3.7](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.7) - 2026-12-05
+
+Android version code: `10`.
+
 - Download and install bootstrap updates from **App → Check for updates**. The launcher verifies the APK before opening Android's installer for confirmation. Install the first updater-enabled build manually over 0.3.6.
 - A failed download clears the old release offer so the next attempt checks GitHub again. If Android stops the launcher before installation, reopen it and download the update again.
 - The performance overlay shows frame pacing, 1% low FPS, and the active Vulkan driver. GPU work is shown separately from the full queue span. Performance CSV exports include 1% low FPS and both GPU measurements.

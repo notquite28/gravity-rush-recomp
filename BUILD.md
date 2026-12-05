@@ -54,11 +54,10 @@ Build the APK on a Linux host without a game dump, private importer header, anal
 
 This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
 
-Bootstrap 0.3.6 uses Android version code 9 and keeps the 0.3.5 guest and shader
-build identities. Its menu changes do not require rebuilding a compatible
-compiled cache. Update in place with the same signing certificate to retain
-game data, saves, settings, imported drivers, and cached builds. Do not uninstall
-or clear app data. This patch does not fix the known 60 fps cutscene timing bug.
+Bootstrap 0.3.7 uses Android version code 10. Update in place with the same
+signing certificate to retain game data, saves, settings, imported drivers, and
+compatible cached builds. Do not uninstall or clear app data. This release
+does not fix the known 60 fps cutscene timing bug.
 
 Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Staging also uses CMake 3.31.6 and Ninja from the Android SDK. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
 
@@ -146,7 +145,7 @@ The ZIP contains native code derived from your game. Only import your own export
 
 ### Open the in-game menu
 
-In bootstrap 0.3.6, tap the **settings cog in the top-right corner**. It opens Resume, the performance
+Tap the **settings cog in the top-right corner**. It opens Resume, the performance
 overlay toggle, Recenter, Share log, Share performance CSV, touch controls,
 Graphics & control settings, and Quit game. Recenter and Share log no longer
 have separate floating shortcuts.
@@ -204,7 +203,7 @@ passwords; keep them out of source and shell history.
 ```sh
 (cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")
 unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
-apk=/private/output/gravity-rush-bootstrap-0.3.6-arm64.apk
+apk=/private/output/gravity-rush-bootstrap-0.3.7-arm64.apk
 bt="$ANDROID_HOME/build-tools/35.0.0"
 python android/tools/verify_bootstrap_apk.py "$unsigned" "$kit"
 "$bt/zipalign" -P 16 -f 4 "$unsigned" "$apk"
@@ -217,10 +216,10 @@ python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
 Set `kit`, `keystore`, and the output location to your local paths. The output
 directory must exist. The payload audit rejects unexpected files and compares
 the packaged importer byte for byte against the staged key-free library.
-Confirm package `com.gravityport.app.bootstrap`, version name `0.3.6`, version
-code `9`, ARM64 ABI, and the expected signing certificate before distributing.
-For an existing 0.3.5 installation, compare `assets/game-build-keys.json` before
-promising cache reuse. Verify a SHA-256 checksum after copying the final APK.
+Confirm package `com.gravityport.app.bootstrap`, version name `0.3.7`, version
+code `10`, ARM64 ABI, and the expected signing certificate before distributing.
+Compare `assets/game-build-keys.json` against the prior release before promising
+cache reuse. Verify a SHA-256 checksum after copying the final APK.
 
 Building a release APK does not publish a GitHub release or install an update.
 Public distribution still requires the corresponding source and notices below.

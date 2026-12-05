@@ -54,7 +54,7 @@ with improvements the Vita couldn't do.
 
 ## Status
 
-- The bootstrap version is **0.3.6**, Android version code **9**. This menu-access patch retains the compatible 0.3.5 guest and shader caches. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
+- The bootstrap version is **0.3.7**, Android version code **10**. It adds in-app updates and expands the performance overlay. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
 - The ARM64 bootstrap builds both rates offline and reuses compatible game and shader caches independently. A matched Retroid Pocket 6 test of bootstrap 0.3.5 found roughly 2x faster in-engine intro progression at 60 fps, while the prerecorded movie played at the same speed. Use **30 fps** for now. See [the timing investigation](meta/fps60_status.md) and [PROGRESS.md](PROGRESS.md).
 - 120 fps remains experimental and is not in either current dual-rate Android build.
@@ -79,17 +79,16 @@ keep its data. On a new installation, follow **Import → Graphics → Controls 
 Ready** using your own supported dump. Start with 30 fps and the System driver.
 Lower the internal resolution if performance is poor.
 
-In builds with the in-app updater, use **App → Check for updates**, download
-the offered update, then confirm it in Android's installer. The published
-0.3.6 APK still uses a GitHub link; install the first updater-enabled build
-over it manually. See [Update in place](BUILD.md#update-in-place).
+Use **App → Check for updates** to download and confirm future updates in
+Android's installer. The 0.3.6 APK only links to GitHub, so install 0.3.7 over
+it manually. See [Update in place](BUILD.md#update-in-place).
 
 The launcher has **Graphics**, **Controls**, **Saves & data**, and **App** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
 under App reopens the guide without resetting your choices. The first Play
 builds game code and shaders offline; later launches reuse compatible output.
 
-In bootstrap 0.3.6, tap the **settings cog in the top-right corner**. Recenter and Share log
+Tap the **settings cog in the top-right corner**. Recenter and Share log
 are inside that menu rather than separate floating buttons. The cog stays
 visible even if an older installation hid the shortcut buttons. A held physical
 Back button remains an alternative, but a held Android Back gesture is not
