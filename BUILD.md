@@ -7,10 +7,10 @@ Use an owned *Gravity Rush* PCSA00011 01.01 dump. The executable is the decrypte
 | Build | Runs on | What is in the output |
 | --- | --- | --- |
 | Standard Android | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, distinct 30 fps and stage-2 60 fps game libraries, translated shaders, and the key-bearing importer. |
-| Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, Python/Capstone, Clang/lld, glslang, and build scripts. No key-bearing importer or game-derived output. |
+| Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, key-free PKG importer, Python/Capstone, Clang/lld, glslang, and build scripts. No Vita keys or game-derived output. |
 | Windows | MinGW-w64 with SDL2 and Vulkan | Executable with compiled game code. Launch with the owned app directory and ELF. |
 
-The APK builds have separate app IDs. The standard APK contains private material and must stay private. The key-free bootstrap has public source, but its signed release candidate is encrypted and unpublished while bundled toolchain redistribution is under review.
+The APK builds have separate app IDs. The standard APK contains private material and must stay private. Only the key-free bootstrap is prepared for GitHub Releases. Drafts are not public downloads.
 
 ## Common dependencies
 
@@ -50,7 +50,7 @@ Do not use `android/package_apk.sh` to verify FPS variants. Its fallback can cop
 
 ## Offline Android bootstrap
 
-Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The bootstrap imports your PCSA00011 01.01 dump and builds the game on the phone. It ships no Vita keys. Choose either a decrypted ZIP or a PKG, matching license and your own Vita key bundle.
+Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The bootstrap imports your PCSA00011 01.01 dump and builds the game on the phone. It ships no Vita keys. Choose either a decrypted ZIP or a PKG and matching license.
 
 This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
 
@@ -78,21 +78,33 @@ Put `eboot.bin.elf`, `Gravite.psarc`, and the original `args.txt` at the ZIP roo
 
 Copy the ZIP to the phone and choose **Choose decrypted dump ZIP**. The launcher validates the new ZIP before replacing an incomplete import. If an earlier bootstrap import left out `args.txt`, import the updated ZIP once. Saves stay in place.
 
-### Import a PKG with your own keys
+### Import a PKG and license
 
-Prepare a bundle locally from your existing Vita3K reference checkout with its submodules populated. The bundle is specific to this port; a Switch `prod.keys` or a `work.bin` is not a substitute.
+Copy your PCSA00011 01.01 `.pkg` and its matching `work.bin` or `.rif` to the phone. Choose **Import PKG + license** and select both files. You can paste a zRIF instead of selecting a license file.
+
+For the first import, connect to the internet and tap **Download Vita3K sources and import**. No `.grkeys` file is required. The app tries the current Vita3K sources first and uses a tested, checksum-verified revision if that fails. It does not install Vita3K, upload your game or license, or keep the source files.
+
+After a successful import, the app saves the generated key bundle in private storage excluded from Android backups. For another import, select the PKG and license and tap **Start import** to use the cache offline. Selecting a local bundle overrides the cache for that import. **Clear cached Vita keys** in **Game data** removes the cache without touching the game or saves.
+
+If the download fails and you don't have cached keys, prepare a bundle from your local Vita3K checkout with its submodules populated. The bundle is specific to this port; `prod.keys` and `work.bin` are not substitutes.
 
 ```sh
 python android/tools/gen_keys_private.py /path/to/local/vita3k --runtime-bundle /private/path/vita-import.grkeys
 ```
 
-Copy the bundle, your PCSA00011 01.01 `.pkg`, and its matching `work.bin` or `.rif` to the phone. In the bootstrap, choose **Import PKG + license**, pick all three inputs, and tap **Start import**. A zRIF is also accepted in place of the raw license. The launcher checks the decrypted files before installing them and doesn't retain a copy of the key bundle. Keep the bundle private; remove the temporary copy from the phone when done. A different region or revision will not work.
+Copy the resulting `.grkeys` file to your phone, tap **Choose Vita key bundle**, and then tap **Start import**. Keep the bundle private. Both import options validate the decrypted files before installing them. A different region or revision will not work.
 
 ### Build and play on the phone
 
-The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. Network access is for staging on the host, not for building on the phone. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
+The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. The optional Vita3K source download needs a connection on the phone. ZIP import, PKG import with cached keys or a local bundle, and the first-Play game build work offline. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
 
-The first **Play** builds both rates into one module and translates the shaders once. Keep the launcher open until the game starts. After that, choose **30 fps** or **60 fps** before pressing **Play**; switching does not rebuild anything. Completed output and `last-build.log` live under app-private `files/game-build/`. Updating the APK triggers a fresh build. The phone does not need Termux or internet access.
+The first **Play** builds both rates into one module and translates the shaders once. Keep the launcher open until the game starts. After that, choose **30 fps** or **60 fps** before pressing **Play**; switching does not rebuild anything. Completed output and `last-build.log` live under app-private `files/game-build/`. Updating the APK triggers a fresh build. The phone does not need Termux.
+
+### Compare performance runs
+
+Enable **Performance overlay** in the launcher or the in-game Back-hold menu. It shows presented FPS, mean frame interval, game-process CPU load and RAM, available system RAM, battery temperature, and Android thermal status. Battery temperature is not CPU or GPU temperature.
+
+Use **Share performance CSV** from the Back-hold menu to save a run. For a fair comparison, start each run at a similar battery temperature and compare the same scene at the same resolution, with only the frame rate or driver changed. Export each run before starting the next.
 
 ## Manual generation and Windows
 

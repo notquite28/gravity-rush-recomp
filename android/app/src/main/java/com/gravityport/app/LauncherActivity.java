@@ -291,13 +291,28 @@ public class LauncherActivity extends Activity {
         // --- misc
         col.addView(section("Other"));
         addAspectSettings(col);
-        col.addView(toggle("FPS overlay", P_FPS, false));
+        col.addView(toggle("Performance overlay", P_FPS, false));
         col.addView(toggle("Verbose performance log (GPU profile, bigger log)", P_PERF, false));
         col.addView(toggle("Skip this screen next time (hold Back in the game, then Settings, to come back)", P_SKIP, false));
 
         col.addView(section("Game data"));
         if (BuildConfig.GR_BOOTSTRAP) {
             col.addView(label("The decrypted game is installed. Import files are no longer needed to play.", 13, dim));
+            if (vitaKeyCache().isFile()) {
+                Button clearKeys = new Button(this);
+                clearKeys.setText("Clear cached Vita keys");
+                clearKeys.setAllCaps(false);
+                clearKeys.setOnClickListener(v -> {
+                    if (PACKAGE_BUSY.get()) {
+                        showMessage("Import in progress", "Wait for the package import to finish before clearing its keys.");
+                    } else if (vitaKeyCache().delete()) {
+                        col.removeView(clearKeys);
+                    } else {
+                        showMessage("Could not clear cached Vita keys", "Try again after restarting the app.");
+                    }
+                });
+                col.addView(clearKeys);
+            }
         } else {
             col.addView(label("Gravity Rush (PCSA00011) is installed in the app's storage. The .pkg file is no longer needed and can be deleted.", 13, dim));
             Button reimport = new Button(this);
@@ -359,7 +374,7 @@ public class LauncherActivity extends Activity {
         });
         col.addView(exp);
 
-        TextView help = label("In game: hold Back for the menu (resume, FPS overlay, recenter gyro, share log, settings, quit). "
+        TextView help = label("In game: hold Back for the performance overlay, CSV export, gyro recenter, logs, settings, and quit. "
                 + "Shoulders: L1/R1 = Vita L/R (R1 = float).", 12, dim);
         help.setPadding(0, dp(16), 0, 0);
         col.addView(help);
@@ -647,6 +662,7 @@ public class LauncherActivity extends Activity {
     // ------------------------------------------------------------------ game import (PKG + license picked via SAF)
     private static final int REQ_PKG = 71, REQ_LIC = 72, REQ_SAVE_TREE = 73, REQ_SAVE_ZIP = 74, REQ_SAVE_OUT = 75;
     private static final int REQ_VITA_KEYS = 78;
+    private static final String VITA_KEY_CACHE = "vita-import.grkeys";
     // Recreation can leave a previous Activity's worker unwinding in this process.
     private static final java.util.concurrent.atomic.AtomicBoolean PACKAGE_BUSY =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -681,7 +697,7 @@ public class LauncherActivity extends Activity {
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(label("Gravity Rush", 28, fg));
         TextView sub = label(BuildConfig.GR_BOOTSTRAP
-                ? "Choose your own game package, license, and Vita key bundle. The launcher reads the keys only for this import."
+                ? "Choose your game package and license. Use cached keys, choose a local key bundle, or download Vita3K sources."
                 : "Install the game from your own PS Vita package and license (zRIF, work.bin, or .rif).", 13, dim);
         sub.setPadding(0, 0, 0, dp(12));
         col.addView(sub);
@@ -732,7 +748,8 @@ public class LauncherActivity extends Activity {
             keys.setAllCaps(false);
             keys.setOnClickListener(v -> openPicker(REQ_VITA_KEYS));
             col.addView(keys);
-            keysLabel = label(keysUri == null ? "No key bundle selected" : "Key bundle selected", 13, dim);
+            keysLabel = label(keysUri != null ? "Key bundle selected" :
+                    vitaKeyCache().isFile() ? "Downloaded keys cached for offline import" : "No key bundle selected", 13, dim);
             col.addView(keysLabel);
         }
 
@@ -740,10 +757,17 @@ public class LauncherActivity extends Activity {
         startBtn.setText("Start import");
         startBtn.setAllCaps(false);
         startBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        startBtn.setOnClickListener(v -> startImport());
+        startBtn.setOnClickListener(v -> startImport(false));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
         slp.topMargin = dp(20);
         col.addView(startBtn, slp);
+        if (BuildConfig.GR_BOOTSTRAP) {
+            Button download = new Button(this);
+            download.setText("Download Vita3K sources and import");
+            download.setAllCaps(false);
+            download.setOnClickListener(v -> startImport(true));
+            col.addView(download, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+        }
         if (BuildConfig.GR_BOOTSTRAP || GameImporter.isComplete(filesDir)) {
             Button back = new Button(this);
             back.setText("Back");
@@ -851,7 +875,7 @@ public class LauncherActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show();
     }
 
-    private void startImport() {
+    private void startImport(boolean downloadKeys) {
         if (importing) {
             return;
         }
@@ -859,8 +883,8 @@ public class LauncherActivity extends Activity {
             showMessage("No package", "Pick the game's .pkg file first (button 1).");
             return;
         }
-        if (BuildConfig.GR_BOOTSTRAP && keysUri == null) {
-            showMessage("No Vita key bundle", "Select the key bundle before importing the package.");
+        if (BuildConfig.GR_BOOTSTRAP && !downloadKeys && keysUri == null && !vitaKeyCache().isFile()) {
+            showMessage("No Vita key bundle", "Choose a local key bundle or use Download Vita3K sources and import.");
             return;
         }
         final String pastedZrif = zrifField.getText().toString().trim();
@@ -946,7 +970,7 @@ public class LauncherActivity extends Activity {
                 }
                 if (zrif.isEmpty()) zrif = null;
                 if (BuildConfig.GR_BOOTSTRAP) {
-                    importBootstrapPackage(pkg, size, zrif, rif, selectedKeys, progress);
+                    importBootstrapPackage(pkg, size, zrif, rif, selectedKeys, downloadKeys, progress);
                 } else {
                     GameImporter.run(pkg.getFd(), size, zrif, rif, null, filesDir, progress);
                 }
@@ -979,27 +1003,53 @@ public class LauncherActivity extends Activity {
     }
 
     private void importBootstrapPackage(ParcelFileDescriptor pkg, long size, String zrif, byte[] rif,
-                                        Uri keysUri, GameImporter.Listener progress) throws IOException {
+                                        Uri keysUri, boolean downloadKeys, GameImporter.Listener progress) throws IOException {
         java.nio.file.Path root = new File(filesDir).toPath();
         java.nio.file.Path staging = java.nio.file.Files.createTempDirectory(root, DecryptedDump.PACKAGE_STAGE_PREFIX);
         try {
-            byte[] keys = readKeyBundle(keysUri);
+            byte[] keys = downloadKeys
+                    ? VitaKeyDownload.download(() -> cancelFlag, this::showImportStatus)
+                    : readKeyBundle(keysUri);
             try {
+                if (cancelFlag) throw new java.util.concurrent.CancellationException();
                 GameImporter.run(pkg.getFd(), size, zrif, rif, keys, staging.toString(), progress);
+                DecryptedDump.publishPackage(root, staging, () -> cancelFlag, this::showImportStatus);
+                if (downloadKeys) cacheVitaKeys(keys);
             } finally {
                 java.util.Arrays.fill(keys, (byte) 0);
             }
-            DecryptedDump.publishPackage(root, staging, () -> cancelFlag, message -> runOnUiThread(() -> {
-                if (!cancelFlag && !isFinishing() && !isDestroyed()) progressText.setText(message);
-            }));
         } finally {
             DecryptedDump.remove(staging);
         }
     }
 
+    private void showImportStatus(String message) {
+        runOnUiThread(() -> {
+            if (!cancelFlag && !isFinishing() && !isDestroyed()) progressText.setText(message);
+        });
+    }
+
+    private File vitaKeyCache() {
+        return new File(getNoBackupFilesDir(), VITA_KEY_CACHE);
+    }
+
+    private void cacheVitaKeys(byte[] keys) {
+        android.util.AtomicFile cache = new android.util.AtomicFile(vitaKeyCache());
+        java.io.FileOutputStream out = null;
+        try {
+            out = cache.startWrite();
+            out.write(keys);
+            cache.finishWrite(out);
+        } catch (IOException e) {
+            cache.failWrite(out);
+            android.util.Log.w("GravityPort", "Could not cache Vita keys", e);
+        }
+    }
+
     private byte[] readKeyBundle(Uri uri) throws IOException {
         byte[] buf = new byte[8193];
-        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+        try (InputStream in = uri == null ? new java.io.FileInputStream(vitaKeyCache())
+                : getContentResolver().openInputStream(uri)) {
             if (in == null) throw new IOException("Cannot open the Vita key bundle.");
             int count = 0;
             while (count < buf.length) {

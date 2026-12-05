@@ -1,5 +1,7 @@
 # Gravity Rush native port — Android build, test and tester guide
 
+These are historical notes for the private standard APK. For current GitHub APK installation and import instructions, see [the bootstrap guide](../BUILD.md#offline-android-bootstrap).
+
 Status (2026-11-27): the real runtime + generated code (`gen/`) run on Android. Verified on the x86_64 emulator `grport`
 (API 35, Vulkan via host GPU): health warning -> opening 3D scene (floating island, apple tree) -> "Tap the Apple"
 (real touch input works) -> apple falls -> black frame (= the known avPlayer/movie stall, same as desktop).
@@ -56,8 +58,9 @@ by the launcher process; `GameImporter.java` + `LauncherActivity` UI). Streaming
 - Pass 2 extracts the rest; every encrypted image file is matched to its `unicv.db` signature table (HMAC of the first sector) and decrypted in place
   (per-0x8000-sector AES-CBC with key = AES-dec(contract key, klicensee), tweak/IV from the table's dbseed); files not in `files.db`
   (sce_pfs, sce_sys/package) are dropped; then the staging dir is renamed to `ux0/app/PCSA00011`, the ELF moved to `eboot.bin.elf`, marker written.
-- Key material (PKG keys, PFS constants, SELF metadata/NPDRM keys, zRIF dictionary) is ONLY in `import/keys_private.h` (git-ignored; generate with
-  `python android/tools/gen_keys_private.py`, template `keys_example.h`). CMake and the header fail with a clear message when it is missing.
+- In the private standard build, the importer compiles its key material from `import/keys_private.h` (git-ignored; generate with
+  `python android/tools/gen_keys_private.py`, template `keys_example.h`). The bootstrap instead reads a local `.grkeys` bundle or
+  prepares one from downloaded Vita3K source files and caches it privately after successful import.
 - Desktop test harness: `android/tools/import_test_build.sh out.exe` then `out.exe game.pkg license(work.bin|zrif.txt) dest_dir`.
   Verified 2026-11-28 with `reverse/GravityRush.pkg` + `work.bin` and with the zRIF: 214 files byte-identical to `vita/ux0/app/PCSA00011`
   (including eboot.bin), `eboot.bin.elf` SHA-256 identical to `reverse/PCSA00011/eboot.bin.elf`; ~12 s on the PC.

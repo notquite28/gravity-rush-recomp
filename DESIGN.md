@@ -7,6 +7,8 @@ in our own runtime. Vita3K (port/vita3k, GPLv2) is REFERENCE ONLY for understand
 read it, don't copy its architecture or link it. Unicorn may be used ONLY inside the recompiler's test
 harness (never shipped).
 
+The bootstrap can parse key material from Vita3K source files during PKG import. It does not run or link Vita3K. It caches only the generated bundle after a successful import, in app-private storage excluded from backups. See [the import guide](BUILD.md#import-a-pkg-and-license).
+
 Targets: 60 fps, resolution scaling (e.g. 2x = 1920x1088), gyro via Android sensors.
 Test device: Samsung S25+ (Snapdragon 8 Elite, Adreno 830, arm64-only, Vulkan 1.3), via a friend + logs.
 Day-to-day: Windows desktop build and x86_64 Android emulator.

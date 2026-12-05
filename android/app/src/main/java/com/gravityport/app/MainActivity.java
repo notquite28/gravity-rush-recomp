@@ -2,6 +2,7 @@ package com.gravityport.app;
 
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -14,7 +15,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
-import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Display;
 import android.view.Gravity;
@@ -65,11 +65,11 @@ public class MainActivity extends NativeActivity {
     }
 
     private PopupWindow shareOverlayPopup;
-    private PopupWindow fpsPopup;
-    private TextView fpsText;
-    private final Handler fpsHandler = new Handler(Looper.getMainLooper());
-    private long fpsLastCount;
-    private long fpsLastMs;
+    private PopupWindow performancePopup;
+    private final Handler performanceHandler = new Handler(Looper.getMainLooper());
+    private final Runnable showPerformancePopup = this::updatePerformanceOverlay;
+    private GamePerformance performance;
+    private boolean resumed;
     private AlertDialog menuDialog;
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
@@ -254,29 +254,29 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         setGameState(true);
         applyImmersiveMode();
         pushDisplayRotation();
         scheduleOverlayControls();
-        updateFpsOverlay();
+        updatePerformanceOverlay();
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
+        hidePerformanceOverlay();
+        if (performance != null) performance.cancelShare();
         if (touchControls != null) touchControls.hide();
         setGameState(false);
-        fpsHandler.removeCallbacksAndMessages(null);
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         if (touchControls != null) touchControls.hide();
-        fpsHandler.removeCallbacksAndMessages(null);
-        if (fpsPopup != null) {
-            try { fpsPopup.dismiss(); } catch (IllegalArgumentException ignored) { }
-            fpsPopup = null;
-        }
+        hidePerformanceOverlay();
+        if (performance != null) performance.close();
         unregisterDisplayRotationListener();
         if (shareOverlayPopup != null) {
             try {
@@ -517,68 +517,85 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    // ---------------------------------------------------------------- FPS overlay
-    private boolean fpsOverlayWanted() {
+    private boolean performanceOverlayWanted() {
         return getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).getBoolean(LauncherActivity.P_FPS, false);
     }
 
-    private void setFpsOverlayWanted(boolean on) {
+    private void setPerformanceOverlayWanted(boolean on) {
         getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).edit().putBoolean(LauncherActivity.P_FPS, on).apply();
-        updateFpsOverlay();
+        updatePerformanceOverlay();
     }
 
-    private void updateFpsOverlay() {
-        fpsHandler.removeCallbacksAndMessages(null);
-        if (!fpsOverlayWanted()) {
-            if (fpsPopup != null) {
-                try { fpsPopup.dismiss(); } catch (IllegalArgumentException ignored) { }
-                fpsPopup = null;
-            }
+    private GamePerformance gamePerformance() {
+        if (performance == null) {
+            performance = new GamePerformance(this, performanceHandler, this::safePresentCount);
+        }
+        return performance;
+    }
+
+    private void updatePerformanceOverlay() {
+        if (!resumed || isFinishing() || isDestroyed() || !performanceOverlayWanted()) {
+            hidePerformanceOverlay();
             return;
         }
-        final View decorView = getWindow().getDecorView();
+        if (performancePopup != null) return;
+        View decorView = getWindow().getDecorView();
         if (decorView.getWindowToken() == null) {
-            fpsHandler.postDelayed(this::updateFpsOverlay, 200);
+            performanceHandler.postDelayed(showPerformancePopup, 200);
             return;
         }
-        if (fpsPopup == null) {
-            fpsText = new TextView(this);
-            fpsText.setTextColor(Color.WHITE);
-            fpsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            fpsText.setTypeface(android.graphics.Typeface.MONOSPACE);
-            fpsText.setBackgroundColor(0x99000000);
-            fpsText.setPadding(dpToPx(8), dpToPx(2), dpToPx(8), dpToPx(2));
-            fpsText.setText("-- fps");
-            fpsPopup = new PopupWindow(fpsText, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, false);
-            fpsPopup.setTouchable(false);
-            fpsPopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            fpsPopup.showAtLocation(decorView, Gravity.TOP | Gravity.START, dpToPx(16), dpToPx(16));
-            fpsLastCount = safePresentCount();
-            fpsLastMs = SystemClock.elapsedRealtime();
+        TextView readout = new TextView(this);
+        readout.setTextColor(Color.WHITE);
+        readout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        readout.setTypeface(android.graphics.Typeface.MONOSPACE);
+        readout.setBackgroundColor(0x99000000);
+        readout.setPadding(dpToPx(8), dpToPx(2), dpToPx(8), dpToPx(2));
+        readout.setText(R.string.performance_waiting);
+        performancePopup = new PopupWindow(readout, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, false);
+        performancePopup.setTouchable(false);
+        performancePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        performancePopup.showAtLocation(decorView, Gravity.TOP | Gravity.START, dpToPx(16), dpToPx(16));
+        gamePerformance().start(readout::setText);
+    }
+
+    private void hidePerformanceOverlay() {
+        performanceHandler.removeCallbacks(showPerformancePopup);
+        if (performance != null) performance.stop();
+        if (performancePopup != null) {
+            try { performancePopup.dismiss(); } catch (IllegalArgumentException ignored) { }
+            performancePopup = null;
         }
-        fpsHandler.postDelayed(this::tickFps, 500);
     }
 
     private long safePresentCount() {
         try {
             return nativeGetPresentCount();
         } catch (UnsatisfiedLinkError e) {
-            return 0;
+            return -1;
         }
     }
 
-    private void tickFps() {
-        if (fpsPopup == null || fpsText == null) {
-            return;
-        }
-        long now = SystemClock.elapsedRealtime();
-        long c = safePresentCount();
-        long dt = Math.max(1, now - fpsLastMs);
-        double fps = (c - fpsLastCount) * 1000.0 / dt;
-        fpsLastCount = c;
-        fpsLastMs = now;
-        fpsText.setText(String.format(java.util.Locale.US, "%.1f fps  %.1f ms", fps, fps > 0.5 ? 1000.0 / fps : 0.0));
-        fpsHandler.postDelayed(this::tickFps, 500);
+    private void sharePerformanceCsv() {
+        if (!resumed) return;
+        gamePerformance().shareCsv(csv -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (csv == null) {
+                Toast.makeText(this, R.string.performance_csv_unavailable, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", csv);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/csv");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.setClipData(ClipData.newRawUri(getString(R.string.share_performance_csv), uri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(send, getString(R.string.share_performance_csv)));
+            } catch (IllegalArgumentException | ActivityNotFoundException e) {
+                Toast.makeText(this, R.string.performance_csv_share_failed, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     // ---------------------------------------------------------------- game menu (back long-press) and exit
@@ -591,12 +608,13 @@ public class MainActivity extends NativeActivity {
         if (isFinishing() || isDestroyed() || (menuDialog != null && menuDialog.isShowing())) {
             return;
         }
-        final boolean fps = fpsOverlayWanted();
+        final boolean showPerformance = performanceOverlayWanted();
         String[] items = {
                 getString(R.string.menu_resume),
-                getString(fps ? R.string.menu_fps_off : R.string.menu_fps_on),
+                getString(showPerformance ? R.string.menu_performance_off : R.string.menu_performance_on),
                 getString(R.string.recenter_gyro),
                 getString(R.string.share_log),
+                getString(R.string.share_performance_csv),
                 "Touch controls: " + touchMode() + "  (tap to change)",
                 hideOverlayButtons() ? "Show overlay buttons (Share Log / Recenter)" : "Hide overlay buttons (Share Log / Recenter)",
                 getString(R.string.menu_settings),
@@ -606,13 +624,14 @@ public class MainActivity extends NativeActivity {
                 .setTitle(R.string.app_name)
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 1: setFpsOverlayWanted(!fps); break;
+                        case 1: setPerformanceOverlayWanted(!showPerformance); break;
                         case 2: recenterGyro(); break;
                         case 3: shareLogFile(); break;
-                        case 4: cycleTouchMode(); break;
-                        case 5: toggleHideOverlay(); break;
-                        case 6: openSettings(); break;
-                        case 7: confirmQuit(); break;
+                        case 4: sharePerformanceCsv(); break;
+                        case 5: cycleTouchMode(); break;
+                        case 6: toggleHideOverlay(); break;
+                        case 7: openSettings(); break;
+                        case 8: confirmQuit(); break;
                         default: break;
                     }
                 })

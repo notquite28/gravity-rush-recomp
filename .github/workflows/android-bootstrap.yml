@@ -80,7 +80,7 @@ jobs:
             --title "Gravity Rush Android ${RELEASE_TAG#bootstrap-v}" \
             --notes "$(cat <<EOF
           Install \`gravity-rush-bootstrap-arm64.apk\` on an ARM64 Android device. It includes no game files or Vita keys.
-          Import your own PCSA00011 v01.01 dump using the [import guide]($source/BUILD.md#offline-android-bootstrap).
+          Import your own PCSA00011 v01.01 decrypted ZIP, or select your PKG and matching license and choose **Download Vita3K sources and import**. A local key bundle also works offline. See the [import guide]($source/BUILD.md#offline-android-bootstrap).
 
           Before publishing this draft, verify first Play from an empty game cache and provide the [corresponding sources and notices]($source/THIRD_PARTY_NOTICES.md#offline-android-bootstrap-toolchain).
           EOF

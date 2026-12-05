@@ -44,8 +44,9 @@ with improvements the Vita couldn't do.
 
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
+- **Performance monitoring.** The Android overlay shows presented FPS, CPU load, process and system memory, battery temperature, and Android thermal status. Export a CSV from the in-game menu to compare runs.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
-- **Offline Android bootstrap.** Import an owned, already-decrypted dump or supply your own PKG, license, and Vita key bundle. Game code and shaders are built on the phone. The APK includes no Vita keys or prebuilt game output. The preparation screen reports completed functions, source files, and shaders.
+- **On-device Android bootstrap.** Import a decrypted dump or supply your own PKG and license. For PKG import, use a local key bundle or let the app download the required Vita3K source files. Game code and shaders are built offline on the phone; the APK includes no Vita keys or prebuilt game output.
 - **Self-contained game-code discovery.** The bootstrap resolves bounded jump tables from the ELF, caps the instruction decoder cache, and finds shader data without needing Ghidra sidecars or an extracted asset archive during the build.
 - **Android CI.** The release workflow audits and signs one installable ARM64 APK and attaches it to a draft GitHub release. The standard developer build stays private.
 
@@ -63,7 +64,7 @@ Use your own legally obtained copy of *Gravity Rush*, PCSA00011 version 01.01. T
 
 The only APK intended for [GitHub Releases](https://github.com/notquite28/gravity-rush-recomp/releases) is `gravity-rush-bootstrap-arm64.apk`. It includes both 30 and 60 fps modes, but no game files, Vita keys, or prebuilt game output. The standard build is for private development and is never a release download.
 
-See the [import guide](BUILD.md#offline-android-bootstrap) for game file requirements. Release drafts are not public downloads.
+To import a PKG without a `.grkeys` file, select the package and matching license, then tap **Download Vita3K sources and import**. The app caches the keys privately after a successful import. Future imports can use cached keys, a local bundle, or a decrypted ZIP offline. See the [import guide](BUILD.md#import-a-pkg-and-license) for requirements. Release drafts are not public downloads.
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
