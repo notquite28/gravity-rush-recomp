@@ -65,9 +65,14 @@ final class GamePerformance {
         this.graphicsDriver = graphicsDriver;
     }
 
-    void start(Consumer<String> display, long gpuTimingGeneration) {
-        active = new SamplingRun(display, gpuTimingGeneration);
+    void start(Consumer<String> display, long gpuTimingGeneration, PerformanceOverlay mode) {
+        active = new SamplingRun(display, gpuTimingGeneration, mode);
         worker().post(active);
+    }
+
+    void setMode(PerformanceOverlay mode) {
+        SamplingRun run = active;
+        if (run != null) run.setMode(mode);
     }
 
     void stop() {
@@ -142,6 +147,11 @@ final class GamePerformance {
         }
     }
 
+    private record Readout(boolean first, String fps, String interval, String cpu, String pss,
+                           String ram, String temp, String soc, Thermal thermal, String busy,
+                           String clock, String maxClock, String kgslMemory, String queue,
+                           String coverage, String low, String graph, String driver, int missingGpu) {}
+
     private final class SamplingRun implements Runnable {
         private final Consumer<String> display;
         private final long gpuTimingGeneration;
@@ -157,11 +167,21 @@ final class GamePerformance {
         private long lastMs = -1;
         private long lastPresentCount = -1;
         private long lastCpuMs = -1;
+        // Read and written only on the main thread.
+        private PerformanceOverlay mode;
+        private Readout latest;
 
-        SamplingRun(Consumer<String> display, long gpuTimingGeneration) {
+        SamplingRun(Consumer<String> display, long gpuTimingGeneration, PerformanceOverlay mode) {
             this.display = display;
             this.gpuTimingGeneration = gpuTimingGeneration;
+            this.mode = mode;
             graphicsAvailable = gpuTimingGeneration != 0;
+        }
+
+        void setMode(PerformanceOverlay next) {
+            if (mode == next) return;
+            mode = next;
+            if (latest != null) display.accept(format(latest, mode));
         }
 
         @Override
@@ -223,9 +243,8 @@ final class GamePerformance {
             String graph = FramePacing.graph(intervals, intervalCount);
             double lowFps = FramePacing.lowFps(intervals, intervalCount);
             String low = Double.isNaN(lowFps) ? "" : decimal.format(lowFps);
-            String missingGpu = context.getString(!graphicsAvailable || gpu[0] == 1
-                    ? R.string.performance_unsupported : first || gpu[0] == 0
-                    ? R.string.performance_waiting : R.string.performance_no_sample);
+            int missingGpu = !graphicsAvailable || gpu[0] == 1 ? R.string.performance_unsupported
+                    : first || gpu[0] == 0 ? R.string.performance_waiting : R.string.performance_no_sample;
             if (sessionStartMs < 0) sessionStartMs = now;
             appendCsv((now - sessionStartMs) + "," + fps + "," + interval + "," + cpu + "," + pss + ","
                     + (hasRam ? decimal.format(available / MIB) : "") + "," + temp + ","
@@ -233,27 +252,41 @@ final class GamePerformance {
                     + (hasRam ? decimal.format(used / MIB) + "," + decimal.format(total / MIB) : ",") + ","
                     + soc + "," + busy + "," + clock + "," + maxClock + "," + kgslMemory + "," + queue
                     + "," + coverage + "," + low + "," + (driver == null ? "" : "\"" + driver.replace("\"", "\"\"") + "\"") + "\n");
-            String text = context.getString(R.string.performance_readout,
-                    first ? context.getString(R.string.performance_waiting) : measurement(fps, 0),
-                    measurement(interval, R.string.performance_ms),
-                    measurement(cpu, R.string.performance_percent), measurement(pss, R.string.performance_mib),
-                    measurement(ram, 0), measurement(temp, R.string.performance_celsius),
-                    measurement(soc, R.string.performance_celsius),
-                    context.getString(thermal == null ? R.string.performance_unavailable : thermal.label),
-                    measurement(busy, R.string.performance_percent),
-                    clock.isEmpty() || maxClock.isEmpty() ? measurement(clock, R.string.performance_mhz)
-                            : context.getString(R.string.performance_mhz_pair, clock, maxClock),
-                    measurement(kgslMemory, R.string.performance_mib),
-                    queue.isEmpty() ? missingGpu : measurement(queue, R.string.performance_ms),
-                    coverage.isEmpty() ? missingGpu : measurement(coverage, R.string.performance_ms),
-                    measurement(low, 0), graph.isEmpty() ? context.getString(R.string.performance_unavailable) : graph,
-                    driver == null ? context.getString(R.string.performance_unavailable) : driver);
+            Readout sample = new Readout(first, fps, interval, cpu, pss, ram, temp, soc, thermal,
+                    busy, clock, maxClock, kgslMemory, queue, coverage, low, graph, driver, missingGpu);
             main.post(() -> {
                 if (active != this) return;
-                display.accept(text);
+                latest = sample;
+                display.accept(format(sample, mode));
                 worker.postDelayed(this, first ? 1_000 : SAMPLE_MS);
             });
         }
+    }
+
+    private String format(Readout sample, PerformanceOverlay mode) {
+        String fps = sample.first ? context.getString(R.string.performance_waiting) : measurement(sample.fps, 0);
+        if (mode == PerformanceOverlay.MINIMAL) {
+            return context.getString(R.string.performance_readout_minimal, fps);
+        }
+        String low = measurement(sample.low, 0);
+        String graph = measurement(sample.graph, 0);
+        String thermal = context.getString(sample.thermal == null ? R.string.performance_unavailable : sample.thermal.label);
+        if (mode == PerformanceOverlay.MEDIUM) {
+            return context.getString(R.string.performance_readout_medium, fps, low, graph, thermal);
+        }
+        String missingGpu = context.getString(sample.missingGpu);
+        return context.getString(R.string.performance_readout,
+                fps, measurement(sample.interval, R.string.performance_ms),
+                measurement(sample.cpu, R.string.performance_percent), measurement(sample.pss, R.string.performance_mib),
+                measurement(sample.ram, 0), measurement(sample.temp, R.string.performance_celsius),
+                measurement(sample.soc, R.string.performance_celsius), thermal,
+                measurement(sample.busy, R.string.performance_percent),
+                sample.clock.isEmpty() || sample.maxClock.isEmpty() ? measurement(sample.clock, R.string.performance_mhz)
+                        : context.getString(R.string.performance_mhz_pair, sample.clock, sample.maxClock),
+                measurement(sample.kgslMemory, R.string.performance_mib),
+                sample.queue.isEmpty() ? missingGpu : measurement(sample.queue, R.string.performance_ms),
+                sample.coverage.isEmpty() ? missingGpu : measurement(sample.coverage, R.string.performance_ms),
+                low, graph, sample.driver == null ? context.getString(R.string.performance_unavailable) : sample.driver);
     }
 
     private String measurement(String value, int format) {

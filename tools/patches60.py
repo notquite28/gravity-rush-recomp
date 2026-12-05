@@ -747,7 +747,7 @@ def derive_120(p):
         return (enc_modimm(o[:4], 0x71) + enc_modimm(o[4:], 0x200)).hex(), p["what"].replace("1250", "625")
     if pid in ("s2_anim_vfx_tick_810e1824", "s2_anim_tick_810e210e", "s2_obj_anim_tick_810a4aea",
                "s2_polydemo_tick"):
-        return enc_imm16(o, 625).hex(), p["what"].replace("1250", "625")
+        return enc_imm16(o, 625).hex(), p["what"].replace("1250", "625").replace("at 60 fps", "at 120 fps")
     if pid.startswith("s2_hudfatal_window_"):
         return enc_modimm(o, 1200).hex(), p["what"].replace("600", "1200")
     if pid == "s2_async_gc_budget_active":

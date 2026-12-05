@@ -54,10 +54,9 @@ Build the APK on a Linux host without a game dump, private importer header, anal
 
 This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
 
-Bootstrap 0.3.7 uses Android version code 10. Update in place with the same
+Bootstrap 0.3.8 uses Android version code 11. Update in place with the same
 signing certificate to retain game data, saves, settings, imported drivers, and
-compatible cached builds. Do not uninstall or clear app data. The published
-0.3.7 build does not include the opening timing fix.
+compatible cached builds. Do not uninstall or clear app data.
 
 Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Staging also uses CMake 3.31.6 and Ninja from the Android SDK. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
 
@@ -130,11 +129,11 @@ First-time imports continue through **Import → Graphics → Controls → Ready
 
 The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under Graphics, and performance logging is under App.
 
-The unreleased 60 fps patch restores both measured in-engine opening camera
-intervals without changing movie playback speed. A bootstrap built with this fix
-recompiles the guest library on the next **Play** and keeps compatible shaders
-and saves. Use 30 fps on published builds through 0.3.7 to avoid the opening
-speedup. See [the Retroid replay and its limits](meta/fps60_status.md).
+Bootstrap 0.3.8 restores both measured in-engine opening camera intervals at
+60 fps without changing movie playback speed. The first **Play** after updating
+rebuilds the guest library and keeps compatible shaders and saves. Use 30 fps
+on builds through 0.3.7 to avoid the opening speedup. See [the Retroid replay
+and its limits](meta/fps60_status.md).
 
 Updating from the Vita3K-source download build? Install over the old APK without clearing data. When **Reuse the previous game build?** appears, choose **Reuse** only if the existing game was built by that version. The old cache does not record its build inputs. If there is no compatible, complete candidate, only missing or changed parts are built. If the native loader rejects a prepared game library, the next **Play** rebuilds that library and keeps compatible shaders and saves.
 
@@ -146,10 +145,10 @@ The ZIP contains native code derived from your game. Only import your own export
 
 ### Open the in-game menu
 
-Tap the **settings cog in the top-right corner**. It opens Resume, the performance
-overlay toggle, Recenter, Share log, Share performance CSV, touch controls,
-Graphics & control settings, and Quit game. Recenter and Share log no longer
-have separate floating shortcuts.
+Tap the **settings cog in the top-right corner**. It opens Resume, Performance
+overlay, Recenter, Share log, Share performance CSV, touch controls, Graphics &
+control settings, and Quit game. Recenter and Share log no longer have separate
+floating shortcuts.
 
 The cog is always available, including on installations that previously hid the
 shortcuts. The old hide-shortcuts setting and `GR_HIDE_OVERLAY` override no longer
@@ -161,7 +160,19 @@ Quit game ask for confirmation because progress since the last save is lost.
 
 ### Compare performance runs
 
-Enable **Performance overlay** in the launcher or the in-game cog menu. It shows FPS and intervals from accepted Vulkan presents, not display scanout. The pacing graph shows peak intervals in chronological bins, capped at 50 ms. **1% low** is the inverse mean of the slowest 1% of sampled intervals and needs at least 100 samples. **Bat** is battery temperature; **SoC** is the hottest readable CPU/GPU thermal zone. **Throttle None** means Android reports no thermal throttling. **Driver** reports the active Vulkan driver, not the selected launcher option.
+Choose **Performance overlay** in the launcher or the in-game cog menu.
+**Minimal** shows FPS. **Medium** adds 1% low, the frame-pacing graph, and
+thermal status. **Full** adds CPU, memory, temperatures, GPU readings, and the
+Vulkan driver. Changes apply immediately in-game. All three visible modes
+collect the same diagnostics and CSV; choose **Off** to stop sampling.
+
+FPS and frame intervals come from accepted Vulkan presents, not display scanout.
+The pacing graph shows peak intervals in chronological bins, capped at 50 ms.
+**1% low** is the inverse mean of the slowest 1% of sampled intervals and needs
+at least 100 samples. **Bat** is battery temperature; **SoC** is the hottest
+readable CPU/GPU thermal zone. **Throttle None** means Android reports no
+thermal throttling. **Driver** reports the active Vulkan driver, not the
+selected launcher option.
 
 On Adreno devices that expose the counters to the app, the overlay also shows device-wide GPU busy percentage, current/maximum GPU clock, and the game's KGSL kernel allocations. This memory figure does not include imported buffers or other GPU allocation categories. It uses shared system RAM; don't add it to PSS. Unreadable counters show a dash and are blank in the CSV.
 
@@ -204,7 +215,7 @@ passwords; keep them out of source and shell history.
 ```sh
 (cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")
 unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
-apk=/private/output/gravity-rush-bootstrap-0.3.7-arm64.apk
+apk=/private/output/gravity-rush-bootstrap-arm64.apk
 bt="$ANDROID_HOME/build-tools/35.0.0"
 python android/tools/verify_bootstrap_apk.py "$unsigned" "$kit"
 "$bt/zipalign" -P 16 -f 4 "$unsigned" "$apk"
@@ -217,8 +228,8 @@ python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
 Set `kit`, `keystore`, and the output location to your local paths. The output
 directory must exist. The payload audit rejects unexpected files and compares
 the packaged importer byte for byte against the staged key-free library.
-Confirm package `com.gravityport.app.bootstrap`, version name `0.3.7`, version
-code `10`, ARM64 ABI, and the expected signing certificate before distributing.
+Confirm package `com.gravityport.app.bootstrap`, version name `0.3.8`, version
+code `11`, ARM64 ABI, and the expected signing certificate before distributing.
 Compare `assets/game-build-keys.json` against the prior release before promising
 cache reuse. Verify a SHA-256 checksum after copying the final APK.
 

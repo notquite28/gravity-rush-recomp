@@ -491,15 +491,6 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    private boolean performanceOverlayWanted() {
-        return getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).getBoolean(LauncherActivity.P_FPS, false);
-    }
-
-    private void setPerformanceOverlayWanted(boolean on) {
-        getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).edit().putBoolean(LauncherActivity.P_FPS, on).apply();
-        updatePerformanceOverlay();
-    }
-
     private GamePerformance gamePerformance() {
         if (performance == null) {
             performance = new GamePerformance(this, performanceHandler, this::safePresentCount,
@@ -509,11 +500,15 @@ public class MainActivity extends NativeActivity {
     }
 
     private void updatePerformanceOverlay() {
-        if (!resumed || isFinishing() || isDestroyed() || !performanceOverlayWanted()) {
+        PerformanceOverlay mode = PerformanceOverlay.read(getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE));
+        if (!resumed || isFinishing() || isDestroyed() || mode == PerformanceOverlay.OFF) {
             hidePerformanceOverlay();
             return;
         }
-        if (performancePopup != null) return;
+        if (performancePopup != null) {
+            gamePerformance().setMode(mode);
+            return;
+        }
         View decorView = getWindow().getDecorView();
         if (decorView.getWindowToken() == null) {
             performanceHandler.postDelayed(showPerformancePopup, 200);
@@ -532,7 +527,7 @@ public class MainActivity extends NativeActivity {
         performancePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         performancePopup.showAtLocation(decorView, Gravity.TOP | Gravity.START, dpToPx(16), dpToPx(16));
         gpuTimingGeneration = beginGpuTiming();
-        gamePerformance().start(readout::setText, gpuTimingGeneration);
+        gamePerformance().start(readout::setText, gpuTimingGeneration, mode);
     }
 
     private void hidePerformanceOverlay() {
@@ -596,10 +591,11 @@ public class MainActivity extends NativeActivity {
         if (isFinishing() || isDestroyed() || (menuDialog != null && menuDialog.isShowing())) {
             return;
         }
-        final boolean showPerformance = performanceOverlayWanted();
+        var prefs = getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE);
+        PerformanceOverlay mode = PerformanceOverlay.read(prefs);
         String[] items = {
                 getString(R.string.menu_resume),
-                getString(showPerformance ? R.string.menu_performance_off : R.string.menu_performance_on),
+                getString(R.string.menu_performance, mode.label(this)),
                 getString(R.string.recenter_gyro),
                 getString(R.string.share_log),
                 getString(R.string.share_performance_csv),
@@ -611,7 +607,10 @@ public class MainActivity extends NativeActivity {
                 .setTitle(R.string.app_name)
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 1: setPerformanceOverlayWanted(!showPerformance); break;
+                        case 1:
+                            menuDialog = PerformanceOverlay.choose(this, prefs, modeSelected -> updatePerformanceOverlay());
+                            menuDialog.setOnDismissListener(dialog -> applyImmersiveMode());
+                            break;
                         case 2: recenterGyro(); break;
                         case 3: shareLogFile(); break;
                         case 4: sharePerformanceCsv(); break;

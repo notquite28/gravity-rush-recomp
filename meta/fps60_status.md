@@ -3,8 +3,8 @@
 ## Retroid replay: opening timing fixed at 60 fps
 
 Tested in a separate Android probe build on the Retroid Pocket 6 at 1× internal
-resolution with Turnip Mesa 27.0.0-devel (`2648b2059f`). The published bootstrap
-through 0.3.7 does not include this fix.
+resolution with Turnip Mesa 27.0.0-devel (`2648b2059f`). Bootstrap 0.3.8
+includes the fix. Builds through 0.3.7 do not.
 
 | Matched visual interval | 30 fps | 60 fps before | 60 fps with fix |
 |---|---:|---:|---:|
@@ -22,8 +22,10 @@ unchanged.
 The patched run presented at 59.9–60.0 fps in steady windows. The prerecorded
 movie matched the 30 fps reference with a slope of 1.0000 over 109 frame matches
 spanning 69 seconds. The patch manifest verified 227 entries with zero rejects.
-This replay covers the two opening intervals and movie speed, not gameplay
-physics, other cutscenes, or 120 fps playback.
+The player also reported no apparent timing issues in the cutscenes seen
+since applying the fix. That is an informal playthrough observation. The
+matched replay verifies only the two opening intervals and movie speed, not
+every cutscene, gameplay physics, or 120 fps playback.
 
 ## 2026-12-05: Bootstrap 0.3.5 regression baseline
 

@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- Fixed the opening camera and post-fall scenes running roughly twice as fast at 60 fps. Both intervals now match 30 fps on the Retroid Pocket 6, and the prerecorded movie still plays at the same speed. The updated build recompiles game code on the next **Play** and keeps compatible shaders and saves.
+## [0.3.8](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.8) - 2026-12-05
+
+Android version code: `11`.
+
+- Fixed the opening camera and post-fall scenes running roughly twice as fast at 60 fps. Both intervals now match 30 fps on the Retroid Pocket 6, and the prerecorded movie still plays at the same speed.
+- Choose Off, Minimal, Medium, or Full for the performance overlay in the launcher or in-game cog. All visible modes keep the same diagnostic CSV. Off stops sampling.
+- Update in place to keep imported data and saves. The first **Play** rebuilds game code for the timing fix and keeps compatible shaders.
 
 ## [0.3.7](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.7) - 2026-12-05
 

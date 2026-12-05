@@ -52,7 +52,6 @@ import java.util.Locale;
  */
 public class LauncherActivity extends Activity {
     static final String PREFS = "gr_settings";
-    static final String P_FPS = "fps_overlay";
     static final String P_RATE = "framerate";
     static final String P_SCALE = "scale";
     static final String P_STICK = "stick_x100";
@@ -800,8 +799,11 @@ public class LauncherActivity extends Activity {
 
         col = settingsPanel(pages);
         col.addView(section("On-screen information"));
-        col.addView(toggle("Performance overlay", P_FPS, false));
-        hint(col, "Show frame rate, CPU, memory, temperatures, and available GPU measurements.");
+        TextView overlayStatus = label(PerformanceOverlay.read(prefs).label(this), 13, dim);
+        actionButton(col, getString(R.string.performance_overlay), false, () ->
+                PerformanceOverlay.choose(this, prefs, mode -> overlayStatus.setText(mode.label(this))));
+        col.addView(overlayStatus);
+        hint(col, "All visible modes record the same performance CSV.");
         col.addView(section("Startup"));
         col.addView(toggle("Go straight to the game", P_SKIP, false));
         hint(col, "Skip this screen on startup. Open the in-game cog menu and choose Graphics & control settings to return.");

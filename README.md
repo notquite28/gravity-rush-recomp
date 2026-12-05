@@ -46,7 +46,7 @@ with improvements the Vita couldn't do.
 - **Guided setup and build transfer.** First-time setup walks through Import, Graphics, Controls, and Ready. Export a compatible compiled build ZIP to another Android device to avoid recompiling there; game data and saves move separately.
 - **In-game settings cog.** A single top-right button opens Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. No held Back gesture is needed.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
-- **Performance monitoring.** The Android overlay shows presented FPS, CPU load, process and system memory, battery temperature, and Android thermal status. Export a CSV from the in-game menu to compare runs.
+- **Performance monitoring.** Choose Off, Minimal, Medium, or Full in the launcher or in-game cog. Minimal shows FPS; Full includes CPU, memory, temperatures, GPU timings, and the active Vulkan driver. All visible modes record the same diagnostic CSV.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
 - **On-device Android bootstrap.** Import a decrypted dump or supply your own PKG and license. For PKG import, use a local key bundle or let the app download the required Vita3K source files. Game code and shaders are built offline on the phone; the APK includes no Vita keys or prebuilt game output.
 - **Self-contained game-code discovery.** The bootstrap resolves bounded jump tables from the ELF, caps the instruction decoder cache, and finds shader data without needing Ghidra sidecars or an extracted asset archive during the build.
@@ -54,9 +54,9 @@ with improvements the Vita couldn't do.
 
 ## Status
 
-- The bootstrap version is **0.3.7**, Android version code **10**. It adds in-app updates and expands the performance overlay. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
+- The bootstrap version is **0.3.8**, Android version code **11**. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
-- The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. The unreleased patch restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Published builds through 0.3.7 still run those scenes too fast at 60 fps; use 30 fps on those builds. See [the timing investigation](meta/fps60_status.md).
+- The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. 0.3.8 restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Use 30 fps on builds through 0.3.7 to avoid the opening speedup. See [the timing investigation](meta/fps60_status.md).
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
@@ -80,8 +80,8 @@ Ready** using your own supported dump. Start with 30 fps and the System driver.
 Lower the internal resolution if performance is poor.
 
 Use **App → Check for updates** to download and confirm future updates in
-Android's installer. The 0.3.6 APK only links to GitHub, so install 0.3.7 over
-it manually. See [Update in place](BUILD.md#update-in-place).
+Android's installer. Bootstrap 0.3.6 and earlier users can download the latest
+APK manually and install it in place. See [Update in place](BUILD.md#update-in-place).
 
 The launcher has **Graphics**, **Controls**, **Saves & data**, and **App** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
