@@ -50,12 +50,15 @@ Do not use `android/package_apk.sh` to verify FPS variants. Its fallback can cop
 
 ## Offline Android bootstrap
 
-Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The phone imports a ZIP of the owned, already-decrypted PCSA00011 01.01 dump. The bootstrap does not build or package `libgrimport.so` and does not accept PKG or license files.
+Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The bootstrap imports your PCSA00011 01.01 dump and builds the game on the phone. It ships no Vita keys. Choose either a decrypted ZIP or a PKG, matching license and your own Vita key bundle.
 
-Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
+This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
+
+Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Staging also uses CMake 3.31.6 and Ninja from the Android SDK. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
 
 ```sh
 bindings=$(python -c 'import capstone; from pathlib import Path; print(Path(capstone.__file__).parent.parent)')
+export PATH="$ANDROID_HOME/cmake/3.31.6/bin:$PATH"
 python android/tools/stage_bootstrap.py --ndk "$ANDROID_HOME/ndk/27.0.12077973" \
   --capstone-python "$bindings" --out "$kit" --cache "$cache"
 (cd android && bash ./gradlew assembleDebug -PbootstrapTools="$kit")
@@ -65,6 +68,8 @@ adb shell am start -n com.gravityport.app.bootstrap/com.gravityport.app.Launcher
 
 This debug build uses your local debug certificate. If you already installed an APK signed by the project's update key, use a build with that same signer to upgrade it; Android will reject a differently signed APK.
 
+### Import a decrypted ZIP (no keys)
+
 Put `eboot.bin.elf`, `Gravite.psarc`, and the original `args.txt` at the ZIP root, not in a containing folder. The launcher checks all three files against the supported dump. `args.txt` controls the game's startup region; without it the game can abort before the title screen. The four optional `sysdata/` PNGs are `icon.png`, `icon_autosave.png`, `icon_empty.png`, and `screenshot_overlay.png`. Do not include other files. After staging the required files in `dump_dir`:
 
 ```sh
@@ -72,6 +77,18 @@ Put `eboot.bin.elf`, `Gravite.psarc`, and the original `args.txt` at the ZIP roo
 ```
 
 Copy the ZIP to the phone and choose **Choose decrypted dump ZIP**. The launcher validates the new ZIP before replacing an incomplete import. If an earlier bootstrap import left out `args.txt`, import the updated ZIP once. Saves stay in place.
+
+### Import a PKG with your own keys
+
+Prepare a bundle locally from your existing Vita3K reference checkout with its submodules populated. The bundle is specific to this port; a Switch `prod.keys` or a `work.bin` is not a substitute.
+
+```sh
+python android/tools/gen_keys_private.py /path/to/local/vita3k --runtime-bundle /private/path/vita-import.grkeys
+```
+
+Copy the bundle, your PCSA00011 01.01 `.pkg`, and its matching `work.bin` or `.rif` to the phone. In the bootstrap, choose **Import PKG + license**, pick all three inputs, and tap **Start import**. A zRIF is also accepted in place of the raw license. The launcher checks the decrypted files before installing them and doesn't retain a copy of the key bundle. Keep the bundle private; remove the temporary copy from the phone when done. A different region or revision will not work.
+
+### Build and play on the phone
 
 The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. Network access is for staging on the host, not for building on the phone. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
 
@@ -102,7 +119,7 @@ cmake --build build --target grport
 
 ## Signing, verification, and CI
 
-- For a local release, run `(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")`. It produces `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Run `python android/tools/verify_bootstrap_apk.py APK "$kit"` before signing. It rejects unexpected assets and native libraries, including compiled guest code and the game importer.
+- For a local release, run `(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")`. It produces `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Run `python android/tools/verify_bootstrap_apk.py APK "$kit"` before signing. It rejects unexpected files and compares the packaged importer byte for byte against the key-free library built when staging the kit.
 - On the device, check `fps=` for the loaded mode, `PERF fps:` for presentation rate, and `Vulkan driver:` for the active driver. `adb logcat -d -s GravityPort` reads recent messages. Test a second Play for bootstrap cache reuse. For Vulkan changes, `runtime/gxm/test/` provides a pixel test; see [AGENTS.md](AGENTS.md).
 - `.github/workflows/android-bootstrap.yml` builds without any game files, signs with `GR_BOOTSTRAP_SIGNING_KEYSTORE_B64`, checks `GR_BOOTSTRAP_CERT_SHA256`, and re-audits the signed payload. It attaches the installable `gravity-rush-bootstrap-arm64.apk` to an unpublished `bootstrap-v*` draft. Before publishing, verify first Play from an empty game cache and make the corresponding source available alongside the APK as described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#offline-android-bootstrap-toolchain). Do not attach the private standard build.
 - In-place updates require `com.gravityport.app.bootstrap`, the same signing certificate, and a version code that is not lower than the installed one. APK updates rebuild the game cache, but do not remove saved games. Keep the signing key and Age identity out of source and release assets.

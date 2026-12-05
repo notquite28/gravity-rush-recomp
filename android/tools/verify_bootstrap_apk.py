@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 HOST_LIBS = {'libgravityport.so', 'libhook_impl.so', 'libmain_hook.so',
              'libfile_redirect_hook.so', 'libgsl_alloc_hook.so'}
-PRIVATE_FILE = re.compile(r'(^|/)(keys_private\.h|args\.txt|work\.bin|gen(?:\d+(?:s\d+)?)?/)|\.(psarc|pkg|elf|gxp|spv|keystore|jks|p12|apk)$', re.I)
+PRIVATE_FILE = re.compile(r'(^|/)(keys_private\.h|args\.txt|work\.bin|gen(?:\d+(?:s\d+)?)?/)|\.(psarc|pkg|elf|gxp|spv|grkeys|rif|keystore|jks|p12|apk)$', re.I)
 BASELINE_PROFILE = {'assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm'}
 
 
@@ -19,6 +19,8 @@ def verify(apk_path, kit, readelf):
     assets = {'assets/' + p.relative_to(kit / 'assets').as_posix(): p
               for p in (kit / 'assets').rglob('*') if p.is_file()}
     tools = {abi + p.name: p for p in (kit / 'jniLibs/arm64-v8a').glob('*.so')}
+    if abi + 'libgrimport.so' not in tools:
+        raise SystemExit('Missing clean key-free importer in the staged kit. Run stage_bootstrap.py.')
     expected = assets | tools
     with ZipFile(apk_path) as apk:
         names = apk.namelist()
@@ -43,7 +45,7 @@ def verify(apk_path, kit, readelf):
             symbols = subprocess.check_output([readelf, '--symbols', '--wide', runtime], text=True)
             if re.search(r'\b(g_func_table|g_data_patches|gr_guest_abi_version|Java_\w+_GameImporter\w*)\b', symbols):
                 raise SystemExit('APK runtime contains compiled guest code or the game importer')
-    print('Bootstrap APK contains no game archive, compiled guest module, game shaders, or importer')
+    print('Bootstrap APK matches the staged tools and clean key-free importer; no game archive, compiled guest module, or game shaders')
 
 
 if __name__ == '__main__':

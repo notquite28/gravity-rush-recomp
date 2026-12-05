@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage an ARM64 Android compiler kit without using a game dump.
 
-Requires Python 3.12+, ar, patchelf, the project's NDK, and Capstone's Python bindings.
+Requires Python 3.12+, ar, patchelf, CMake 3.31.6, Ninja, the project's NDK, and Capstone's Python bindings.
 Pass --cache to reuse downloaded, checksum-verified Debian packages.
 """
 import argparse
@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.parse
@@ -179,6 +180,24 @@ def stage_notices(roots, ndk, notices):
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', notices / 'THIRD_PARTY_NOTICES.md')
 
 
+def stage_importer(ndk, work, native):
+    # Copy only build inputs for the user-key importer, never a local keys_private.h.
+    source = work / 'import-src'
+    source.mkdir()
+    importer = ROOT / 'android/app/src/main/cpp/import'
+    for name in ('CMakeLists.txt', 'jni_import.c', 'gr_import.c', 'gr_import.h',
+                 'gr_crypto.c', 'gr_crypto.h', 'gr_keys.h'):
+        shutil.copyfile(importer / name, source / name)
+    build = work / 'import-build'
+    subprocess.run(['cmake', '-S', source, '-B', build, '-G', 'Ninja',
+                    f'-DCMAKE_TOOLCHAIN_FILE={ndk.resolve() / "build/cmake/android.toolchain.cmake"}',
+                    '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-29',
+                    '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DCMAKE_BUILD_TYPE=Release',
+                    '-DGR_ANDROID_BOOTSTRAP=ON'], check=True, stdout=sys.stderr)
+    subprocess.run(['cmake', '--build', build, '--target', 'grimport'], check=True, stdout=sys.stderr)
+    shutil.copyfile(build / 'libgrimport.so', native / 'libgrimport.so')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--ndk', required=True, type=Path)
@@ -206,6 +225,7 @@ def main():
         shutil.copytree(args.capstone_python / 'capstone', tools / 'capstone-python/capstone',
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'lib', 'include'))
         native_libs(roots, native, python, args.patchelf)
+        stage_importer(args.ndk, temp, native)
         add_sources(tools)
         stage_ndk(args.ndk, tools, assets / 'bootstrap-ndk.sha256')
         stage_notices(roots, args.ndk, assets / 'build-tool-licenses')

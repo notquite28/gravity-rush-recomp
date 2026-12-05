@@ -3,6 +3,7 @@
  * <license> is either a path to a 512-byte rif/work.bin, or a path to a text file holding the zRIF string
  * (the contents are never printed). Build: see import_test_build.sh */
 #include "gr_import.h"
+#include "gr_keys.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,7 @@ int main(int argc, char **argv) {
     if (!lf) { perror("license"); return 2; }
     unsigned char lic[4096]; size_t ln = fread(lic, 1, sizeof lic - 1, lf); fclose(lf);
     GrImportParams p; memset(&p, 0, sizeof p);
+    p.keys = gr_private_import_keys();
     p.src.read = rd; p.src.ctx = f; p.src.size = size;
     p.dest_root = argv[3];
     p.progress = prog;

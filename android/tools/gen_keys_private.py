@@ -5,14 +5,19 @@ The header holds the well-known console/package key material the importer needs.
 never commit it (see keys_example.h for the layout). This script itself contains no key material, it only
 parses the local Vita3K source tree (reference only) for the constants.
 
-usage: python gen_keys_private.py [path/to/vita3k]
+usage: python gen_keys_private.py [path/to/vita3k] [--runtime-bundle /private/vita-import.grkeys]
 """
+import argparse
 import os
 import re
-import sys
+import struct
 
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-v3k = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "vita3k")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("reference", nargs="?", default=os.path.join(root, "vita3k"))
+parser.add_argument("--runtime-bundle", help="write a private runtime key bundle instead of keys_private.h")
+args = parser.parse_args()
+v3k = args.reference
 out = os.path.join(root, "android", "app", "src", "main", "cpp", "import", "keys_private.h")
 
 
@@ -48,8 +53,9 @@ hmac1 = c_array(pfs_keys, "hmac_key1")
 iv0 = c_array(pfs_keys, "iv0")
 contract0 = c_array(f00d, "contract_key0")
 zdict = c_array(keyflate, "g_dict")[:1024]   # g_dict_size = 1024
-assert len(pkg2) == len(pkg3) == len(pkg4) == 16 and len(hmac0) == 20 and len(hmac1) == 20 and len(iv0) == 16
-assert len(contract0) == 16 and len(zdict) == 1024, len(zdict)
+fixed_parts = (pkg2, pkg3, pkg4, hmac0, hmac1, iv0, contract0, zdict)
+if tuple(map(len, fixed_parts)) != (16, 16, 16, 20, 20, 16, 16, 1024):
+    parser.error("wrong PKG, PFS, or zRIF block length")
 
 # SELF keys: the table Vita3K actually uses for decrypting (second register_keys block, "type 1")
 a = sce.index("void register_keys")
@@ -61,7 +67,31 @@ calls = re.findall(
     blocks[-1])
 meta = [c for c in calls if c[0] == "METADATA" and c[1] == "SELF" and c[7] == "APP"]
 npdrm = {int(c[2]): c[3] for c in calls if c[0] == "NPDRM" and c[1] == "SELF" and c[7] == "APP"}
-assert len(meta) >= 6 and 0 in npdrm and 1 in npdrm
+if len(meta) < 6 or not {0, 1} <= npdrm.keys():
+    parser.error("missing SELF or NPDRM keys")
+npdrm_keys = tuple(bytes.fromhex(npdrm[n]) for n in (0, 1))
+if any(len(key) != 16 for key in npdrm_keys):
+    parser.error("NPDRM keys must be 16 bytes each")
+
+if args.runtime_bundle:
+    if len(meta) > 64:
+        parser.error("too many SELF key rows")
+    rows = bytearray()
+    for c in meta:
+        key, iv = bytes.fromhex(c[3]), bytes.fromhex(c[4])
+        if len(key) != 32 or len(iv) != 16:
+            parser.error("wrong SELF key length")
+        rows += struct.pack("<BQQ", int(c[2]), int(c[5], 16), int(c[6], 16)) + key + iv
+    bundle = b"".join(map(bytes, (b"GRVKEY1\0", *fixed_parts, *npdrm_keys, rows)))
+    fd = os.open(args.runtime_bundle, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(bundle)
+    except BaseException:
+        os.unlink(args.runtime_bundle)
+        raise
+    print("Runtime key bundle created. Keep it private.")
+    raise SystemExit(0)
 
 
 def hexbytes(h):

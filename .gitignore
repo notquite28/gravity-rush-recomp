@@ -86,6 +86,7 @@ android/app/src/main/cpp/import/keys_private.h
 *.keystore
 *.jks
 *.rif
+*.grkeys
 *.age
 
 # tester data, private notes, scratch (added 2026-11-29)

@@ -45,14 +45,14 @@ with improvements the Vita couldn't do.
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
-- **Offline, key-free Android bootstrap.** Import an owned, already-decrypted dump and build game code and shaders on the phone. The APK includes neither the key-bearing importer nor precompiled game output. The preparation screen shows the current step plus completed function, source-file, and shader counts as those totals become available.
+- **Offline Android bootstrap.** Import an owned, already-decrypted dump or supply your own PKG, license, and Vita key bundle. Game code and shaders are built on the phone. The APK includes no Vita keys or prebuilt game output. The preparation screen reports completed functions, source files, and shaders.
 - **Self-contained game-code discovery.** The bootstrap resolves bounded jump tables from the ELF, caps the instruction decoder cache, and finds shader data without needing Ghidra sidecars or an extracted asset archive during the build.
 - **Android CI.** The release workflow audits and signs one installable ARM64 APK and attaches it to a draft GitHub release. The standard developer build stays private.
 
 ## Status
 
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. The Retroid Pocket 6 passed the opening cutscene at 60 fps after the timing fix; heavier scenes still drop below 60 fps.
-- The separate ARM64 bootstrap imports a decrypted dump and builds both rates offline. After the initial build, select 30 or 60 fps before Play; both use the same cached module and shaders. See [PROGRESS.md](PROGRESS.md) for device test coverage.
+- The separate ARM64 bootstrap builds both rates offline. After the initial build, select 30 or 60 fps before Play; both use the same cached module and shaders. See [PROGRESS.md](PROGRESS.md) for device test coverage.
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.

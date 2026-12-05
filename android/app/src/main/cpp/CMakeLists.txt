@@ -89,6 +89,7 @@ else()
 endif()
 
 # ---- game importer (separate small lib for the launcher process) ----
+# Bootstrap packages the importer built in isolation by stage_bootstrap.py.
 if(NOT GR_ANDROID_BOOTSTRAP)
   add_subdirectory(import)
 endif()

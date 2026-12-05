@@ -1,15 +1,19 @@
 package com.gravityport.app;
 
+import java.io.IOException;
+import java.util.concurrent.CancellationException;
+
 /** JNI bridge to libgrimport.so (PKG -> game data importer, see cpp/import/gr_import.c). */
 public final class GameImporter {
     public static final int PH_PREPARE = 0, PH_EXTRACT = 1, PH_DECRYPT = 2, PH_FINISH = 3;
-    public static final int OK = 0, ERR_CANCELLED = 10;
+    private static final int OK = 0, ERR_CANCELLED = 10;
 
     public interface Listener {
         /** return true to cancel the import */
         boolean onProgress(int phase, long done, long total, String item);
     }
 
+    private static final Object IMPORT_LOCK = new Object();
     private static boolean loaded;
 
     private GameImporter() {
@@ -33,23 +37,29 @@ public final class GameImporter {
 
     public static void deleteGame(String filesDir) {
         if (load()) {
-            nativeDelete(filesDir);
+            synchronized (IMPORT_LOCK) {
+                nativeDelete(filesDir);
+            }
         }
     }
 
-    /** blocking; returns the native error code, message via {@link #message()} */
-    public static int run(int pkgFd, long pkgSize, String zrif, byte[] rif, String filesDir, Listener l) {
-        if (!load()) {
-            return 99;
+    /** Blocking. Keep the native result and its message together without taking the class lock. */
+    static void run(int pkgFd, long pkgSize, String zrif, byte[] rif, byte[] keys,
+                    String filesDir, Listener listener) throws IOException {
+        if (!load()) throw new IOException("The importer library is missing from this build.");
+        synchronized (IMPORT_LOCK) {
+            int rc = BuildConfig.GR_BOOTSTRAP
+                    ? nativeImportWithKeys(pkgFd, pkgSize, zrif, rif, keys, filesDir, listener)
+                    : nativeImport(pkgFd, pkgSize, zrif, rif, filesDir, listener);
+            if (rc == ERR_CANCELLED) throw new CancellationException();
+            if (rc != OK) throw new IOException(nativeMessage());
         }
-        return nativeImport(pkgFd, pkgSize, zrif, rif, filesDir, l);
-    }
-
-    public static String message() {
-        return loaded ? nativeMessage() : "The importer library is missing from this build.";
     }
 
     private static native int nativeImport(int fd, long size, String zrif, byte[] rif, String dest, Listener l);
+
+    private static native int nativeImportWithKeys(int fd, long size, String zrif, byte[] rif,
+                                                   byte[] keys, String dest, Listener l);
 
     private static native String nativeMessage();
 

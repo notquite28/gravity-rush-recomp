@@ -23,7 +23,28 @@ typedef struct {
 enum { GR_PH_PREPARE = 0, GR_PH_EXTRACT, GR_PH_DECRYPT, GR_PH_FINISH };
 
 typedef struct {
+    const uint8_t *key;              /* 32 bytes, NULL if no matching entry */
+    const uint8_t *iv;               /* 16 bytes */
+} GrImportSelfKey;
+
+/* Borrowed key material for a single import. All backing storage must
+ * remain valid until gr_import_run returns. The core never loads key files. */
+typedef struct {
+    const uint8_t (*pkg)[16];        /* three entries for PKG types 2–4 */
+    const uint8_t *pfs_hmac0;        /* 20 bytes */
+    const uint8_t *pfs_hmac1;        /* 20 bytes */
+    const uint8_t *pfs_iv;           /* 16 bytes */
+    const uint8_t *pfs_contract;     /* 16 bytes */
+    const uint8_t *zrif_dict;
+    size_t zrif_dict_len;
+    const uint8_t (*self_npdrm)[16]; /* two entries */
+    GrImportSelfKey (*self_meta)(const void *ctx, unsigned revision, uint64_t version);
+    const void *ctx;
+} GrImportKeys;
+
+typedef struct {
     GrImportSource src;
+    const GrImportKeys *keys;
     const char *zrif;                 /* base64 zRIF string, or NULL */
     const uint8_t *rif; size_t rif_len;   /* raw .rif / work.bin (512 bytes), or NULL */
     const char *dest_root;            /* the app's files dir */

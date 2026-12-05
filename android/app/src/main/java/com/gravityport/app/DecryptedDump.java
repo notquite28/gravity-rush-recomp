@@ -23,6 +23,7 @@ import java.util.zip.ZipInputStream;
 /** Imports the supported decrypted app data without a license or any decryption keys. */
 final class DecryptedDump {
     static final String DIRECTORY = "decrypted-game";
+    static final String PACKAGE_STAGE_PREFIX = "pkg-import-";
     static final String ELF = "eboot.bin.elf";
     private static final String ARCHIVE = "Gravite.psarc";
     private static final String ARCHIVE_SHA256 = "0aa2d2cfa44853a10553b2bf47bd3e43f1685de480adf3fa4eb8299d9bda0bcf";
@@ -96,6 +97,44 @@ final class DecryptedDump {
         } finally {
             remove(staging);
         }
+    }
+
+    // Called by the package worker while it owns the process-wide package import slot.
+    static void reclaimPackageStages(Path root) throws IOException {
+        try (java.nio.file.DirectoryStream<Path> stages = Files.newDirectoryStream(root, PACKAGE_STAGE_PREFIX + "*")) {
+            for (Path stage : stages) {
+                if (Files.isDirectory(stage, java.nio.file.LinkOption.NOFOLLOW_LINKS)) remove(stage);
+            }
+        }
+    }
+
+    static synchronized void publishPackage(Path root, Path staging, BooleanSupplier cancelled,
+                                            Consumer<String> progress) throws IOException {
+        Path app = staging.resolve("ux0/app/PCSA00011");
+        Path dest = root.resolve(DIRECTORY);
+        if (isInstalled(root)) throw new IOException("Delete the current dump before importing another one.");
+        progress.accept("Verifying the extracted game…");
+        verifyFile(app.resolve(ARCHIVE), ARCHIVE_SIZE, ARCHIVE_SHA256, cancelled);
+        verifyFile(app.resolve(ARGS), ARGS_SIZE, ARGS_SHA256, cancelled);
+        Files.move(staging.resolve(ELF), app.resolve(ELF));
+        checkCancelled(cancelled);
+        remove(dest);
+        Files.move(app, dest, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private static void verifyFile(Path path, long size, String hash, BooleanSupplier cancelled) throws IOException {
+        if (Files.isRegularFile(path) && Files.size(path) == size) {
+            MessageDigest digest = sha256();
+            try (InputStream in = Files.newInputStream(path)) {
+                byte[] buf = new byte[64 * 1024];
+                for (int n; (n = in.read(buf)) != -1;) {
+                    checkCancelled(cancelled);
+                    digest.update(buf, 0, n);
+                }
+            }
+            if (hash.equals(hex(digest.digest()))) return;
+        }
+        throw new IOException(path.getFileName() + " does not match the supported decrypted PCSA00011 01.01 dump.");
     }
 
     private static void checkCancelled(BooleanSupplier cancelled) {

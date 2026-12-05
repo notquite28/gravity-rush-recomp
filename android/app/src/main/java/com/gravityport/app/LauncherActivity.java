@@ -79,6 +79,15 @@ public class LauncherActivity extends Activity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean forceSettings = getIntent() != null && getIntent().getBooleanExtra(EXTRA_SHOW_SETTINGS, false);
         filesDir = getExternalFilesDir(null) != null ? getExternalFilesDir(null).getAbsolutePath() : getFilesDir().getAbsolutePath();
+        Bundle pkgForm = b == null ? null : b.getBundle("pkgForm");
+        if (pkgForm != null) {
+            pkgUri = pkgForm.getParcelable("pkg");
+            licenseUri = pkgForm.getParcelable("license");
+            keysUri = pkgForm.getParcelable("keys");
+            buildPkgImportUi();
+            zrifField.setText(pkgForm.getString("zrif"));
+            return;
+        }
         if (!hasGameData()) {
             buildImportUi();
             return;
@@ -89,6 +98,19 @@ public class LauncherActivity extends Activity {
             return;
         }
         buildUi();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (zrifField != null) {
+            Bundle form = new Bundle();
+            form.putParcelable("pkg", pkgUri);
+            form.putParcelable("license", licenseUri);
+            form.putParcelable("keys", keysUri);
+            form.putString("zrif", zrifField.getText().toString());
+            state.putBundle("pkgForm", form);
+        }
     }
 
     private int dp(int v) {
@@ -104,6 +126,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void buildUi() {
+        zrifField = null;
         final int fg = Color.WHITE, dim = 0xFFA0AEC0;
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF101820);
@@ -274,7 +297,7 @@ public class LauncherActivity extends Activity {
 
         col.addView(section("Game data"));
         if (BuildConfig.GR_BOOTSTRAP) {
-            col.addView(label("The decrypted game is installed. The source ZIP is no longer needed.", 13, dim));
+            col.addView(label("The decrypted game is installed. Import files are no longer needed to play.", 13, dim));
         } else {
             col.addView(label("Gravity Rush (PCSA00011) is installed in the app's storage. The .pkg file is no longer needed and can be deleted.", 13, dim));
             Button reimport = new Button(this);
@@ -623,10 +646,15 @@ public class LauncherActivity extends Activity {
 
     // ------------------------------------------------------------------ game import (PKG + license picked via SAF)
     private static final int REQ_PKG = 71, REQ_LIC = 72, REQ_SAVE_TREE = 73, REQ_SAVE_ZIP = 74, REQ_SAVE_OUT = 75;
+    private static final int REQ_VITA_KEYS = 78;
+    // Recreation can leave a previous Activity's worker unwinding in this process.
+    private static final java.util.concurrent.atomic.AtomicBoolean PACKAGE_BUSY =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private String filesDir;
     private Uri pkgUri;
-    private byte[] licenseBytes;
-    private String licenseName;
+    private Uri keysUri;
+    private TextView keysLabel;
+    private Uri licenseUri;
     private EditText zrifField;
     private TextView pkgLabel, licLabel;
     private Button startBtn;
@@ -639,6 +667,10 @@ public class LauncherActivity extends Activity {
             buildDumpImportUi();
             return;
         }
+        buildPkgImportUi();
+    }
+
+    private void buildPkgImportUi() {
         final int fg = Color.WHITE, dim = 0xFFA0AEC0;
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF101820);
@@ -648,8 +680,9 @@ public class LauncherActivity extends Activity {
         col.setPadding(dp(24), dp(24), dp(24), dp(24));
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(label("Gravity Rush", 28, fg));
-        TextView sub = label("Install the game from your own PS Vita package. Step 1: pick the .pkg file. Step 2: give the license "
-                + "(zRIF text or work.bin / .rif file). The game is decrypted into the app's private storage; afterwards you can delete the .pkg.", 13, dim);
+        TextView sub = label(BuildConfig.GR_BOOTSTRAP
+                ? "Choose your own game package, license, and Vita key bundle. The launcher reads the keys only for this import."
+                : "Install the game from your own PS Vita package and license (zRIF, work.bin, or .rif).", 13, dim);
         sub.setPadding(0, 0, 0, dp(12));
         col.addView(sub);
 
@@ -662,6 +695,7 @@ public class LauncherActivity extends Activity {
         col.addView(pkgLabel);
 
         col.addView(section("2. License"));
+        EditText previousZrif = zrifField;
         zrifField = new EditText(this);
         zrifField.setHint("Paste the zRIF text here");
         zrifField.setTextColor(fg);
@@ -669,6 +703,7 @@ public class LauncherActivity extends Activity {
         zrifField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         zrifField.setMinLines(2);
         zrifField.setMaxLines(4);
+        if (previousZrif != null) zrifField.setText(previousZrif.getText());
         col.addView(zrifField);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -689,8 +724,17 @@ public class LauncherActivity extends Activity {
         row.addView(paste);
         row.addView(lic);
         col.addView(row);
-        licLabel = label(licenseBytes == null ? "" : "License file: " + licenseName, 13, dim);
+        licLabel = label(licenseUri == null ? "" : "License file: " + displayName(licenseUri), 13, dim);
         col.addView(licLabel);
+        if (BuildConfig.GR_BOOTSTRAP) {
+            Button keys = new Button(this);
+            keys.setText("3. Choose Vita key bundle");
+            keys.setAllCaps(false);
+            keys.setOnClickListener(v -> openPicker(REQ_VITA_KEYS));
+            col.addView(keys);
+            keysLabel = label(keysUri == null ? "No key bundle selected" : "Key bundle selected", 13, dim);
+            col.addView(keysLabel);
+        }
 
         startBtn = new Button(this);
         startBtn.setText("Start import");
@@ -700,11 +744,14 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
         slp.topMargin = dp(20);
         col.addView(startBtn, slp);
-        if (GameImporter.isComplete(filesDir)) {
+        if (BuildConfig.GR_BOOTSTRAP || GameImporter.isComplete(filesDir)) {
             Button back = new Button(this);
             back.setText("Back");
             back.setAllCaps(false);
-            back.setOnClickListener(v -> buildUi());
+            back.setOnClickListener(v -> {
+                if (BuildConfig.GR_BOOTSTRAP) buildDumpImportUi();
+                else buildUi();
+            });
             col.addView(back);
         }
         TextView note = label("Needs about 4 GB of free space while importing (about 1.6 GB remain afterwards). Importing takes a few minutes; "
@@ -743,6 +790,11 @@ public class LauncherActivity extends Activity {
             importDump(u);
             return;
         }
+        if (req == REQ_VITA_KEYS && BuildConfig.GR_BOOTSTRAP) {
+            keysUri = u;
+            if (keysLabel != null) keysLabel.setText("Key bundle selected");
+            return;
+        }
         if (req == REQ_DRIVER_ZIP) {
             installDriver(u);
             return;
@@ -757,20 +809,8 @@ public class LauncherActivity extends Activity {
                 pkgLabel.setText("Selected: " + displayName(u));
             }
         } else if (req == REQ_LIC) {
-            try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
-                byte[] buf = new byte[8192];
-                int n = 0, k;
-                while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) {
-                    n += k;
-                }
-                licenseBytes = java.util.Arrays.copyOf(buf, n);
-                licenseName = displayName(u);
-                if (licLabel != null) {
-                    licLabel.setText("License file: " + licenseName + " (" + n + " bytes)");
-                }
-            } catch (Exception e) {
-                Toast.makeText(this, "Cannot read the license file: " + e, Toast.LENGTH_LONG).show();
-            }
+            licenseUri = u;
+            if (licLabel != null) licLabel.setText("License file: " + displayName(u));
         }
     }
 
@@ -819,47 +859,28 @@ public class LauncherActivity extends Activity {
             showMessage("No package", "Pick the game's .pkg file first (button 1).");
             return;
         }
-        String zr = zrifField.getText().toString().trim();
-        byte[] rif = null;
-        if (licenseBytes != null && licenseBytes.length >= 0x100 && licenseBytes.length <= 0x400) {
-            rif = licenseBytes;     // work.bin / .rif (512 bytes)
-        } else if (licenseBytes != null && zr.isEmpty()) {
-            zr = new String(licenseBytes, java.nio.charset.StandardCharsets.US_ASCII).trim();   // a text file holding the zRIF
+        if (BuildConfig.GR_BOOTSTRAP && keysUri == null) {
+            showMessage("No Vita key bundle", "Select the key bundle before importing the package.");
+            return;
         }
-        if (rif == null && zr.isEmpty()) {
+        final String pastedZrif = zrifField.getText().toString().trim();
+        final Uri selectedLicense = licenseUri;
+        if (selectedLicense == null && pastedZrif.isEmpty()) {
             showMessage("No license", "Paste the zRIF text or pick the work.bin / .rif file.");
             return;
         }
-        final ParcelFileDescriptor pfd;
-        try {
-            pfd = getContentResolver().openFileDescriptor(pkgUri, "r");
-        } catch (Exception e) {
-            showMessage("Cannot open the file", String.valueOf(e));
-            return;
-        }
-        if (pfd == null) {
-            showMessage("Cannot open the file", "The file provider refused access.");
-            return;
-        }
-        final long size = pfd.getStatSize();
-        long free = new File(filesDir).getUsableSpace();
-        long need = size + (size >> 4) + (200L << 20);
-        if (size > 0 && free < need) {
-            try {
-                pfd.close();
-            } catch (IOException ignored) {
-            }
-            showMessage("Not enough free space", String.format(Locale.US, "Importing needs about %.1f GB free, only %.1f GB available.", need / 1e9, free / 1e9));
+        if (!PACKAGE_BUSY.compareAndSet(false, true)) {
+            showMessage("Import in progress", "Wait for the previous package import to finish.");
             return;
         }
         buildProgressUi("Importing Gravity Rush", () -> cancelFlag = true);
         importing = true;
         cancelFlag = false;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        final String zrFinal = zr;
-        final byte[] rifFinal = rif;
+        final Uri selectedPackage = pkgUri;
+        final Uri selectedKeys = keysUri;
         new Thread(() -> {
-            int rc = GameImporter.run(pfd.getFd(), size, zrFinal.isEmpty() ? null : zrFinal, rifFinal, filesDir, (phase, done, total, item) -> {
+            final GameImporter.Listener progress = (phase, done, total, item) -> {
                 int pct = total > 0 ? (int) (done * 1000 / total) : 0;
                 int overall;
                 String text;
@@ -883,34 +904,114 @@ public class LauncherActivity extends Activity {
                 final int o = overall;
                 final String t = text;
                 runOnUiThread(() -> {
-                    if (progressBar != null) {
+                    if (!cancelFlag && !isFinishing() && !isDestroyed()) {
                         progressBar.setProgress(o);
                         progressText.setText(t);
                     }
                 });
                 return cancelFlag;
-            });
-            final String msg = GameImporter.message();
-            try {
-                pfd.close();
-            } catch (IOException ignored) {
+            };
+            boolean ready = false;
+            String error = null;
+            try (ParcelFileDescriptor pkg = getContentResolver().openFileDescriptor(selectedPackage, "r")) {
+                if (pkg == null) throw new IOException("The file provider refused access to the package.");
+                long size = pkg.getStatSize();
+                if (size <= 0) {
+                    throw new IOException("Cannot read the package. Copy it to internal storage and select that copy.");
+                }
+                byte[] license = null;
+                if (selectedLicense != null) {
+                    try (InputStream in = getContentResolver().openInputStream(selectedLicense)) {
+                        if (in == null) throw new IOException("Cannot open the license file.");
+                        byte[] buf = new byte[8192];
+                        int n = 0, k;
+                        while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) n += k;
+                        license = java.util.Arrays.copyOf(buf, n);
+                    }
+                }
+                byte[] rif = license != null && license.length >= 0x100 && license.length <= 0x400 ? license : null;
+                String zrif = pastedZrif;
+                if (rif == null && zrif.isEmpty() && license != null) {
+                    zrif = new String(license, java.nio.charset.StandardCharsets.US_ASCII).trim();
+                }
+                if (rif == null && zrif.isEmpty()) throw new IOException("The selected license is empty.");
+                if (cancelFlag) throw new java.util.concurrent.CancellationException();
+                File root = new File(filesDir);
+                if (BuildConfig.GR_BOOTSTRAP) DecryptedDump.reclaimPackageStages(root.toPath());
+                long free = root.getUsableSpace();
+                long need = size + (size >> 4) + (200L << 20);
+                if (free < need) {
+                    throw new IOException(String.format(Locale.US,
+                            "Importing needs about %.1f GB free, only %.1f GB available.", need / 1e9, free / 1e9));
+                }
+                if (zrif.isEmpty()) zrif = null;
+                if (BuildConfig.GR_BOOTSTRAP) {
+                    importBootstrapPackage(pkg, size, zrif, rif, selectedKeys, progress);
+                } else {
+                    GameImporter.run(pkg.getFd(), size, zrif, rif, null, filesDir, progress);
+                }
+                ready = true;
+            } catch (java.util.concurrent.CancellationException ignored) {
+            } catch (IOException | SecurityException e) {
+                error = e.getMessage();
+                if (error == null) error = e.getClass().getSimpleName();
+            } finally {
+                PACKAGE_BUSY.set(false);
             }
-            importing = false;
+            final boolean installed = ready;
+            final String failure = error;
             runOnUiThread(() -> {
+                importing = false;
+                if (isFinishing() || isDestroyed()) return;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (rc == GameImporter.OK) {
+                if (installed) {
                     pkgUri = null;
-                    licenseBytes = null;
+                    keysUri = null;
+                    licenseUri = null;
                     Toast.makeText(this, "Game imported. You can delete the .pkg now.", Toast.LENGTH_LONG).show();
                     buildUi();
                 } else {
-                    buildImportUi();
-                    if (rc != GameImporter.ERR_CANCELLED) {
-                        showMessage("Import failed", msg);
-                    }
+                    buildPkgImportUi();
+                    if (failure != null) showMessage("Import failed", failure);
                 }
             });
         }, "gr-import").start();
+    }
+
+    private void importBootstrapPackage(ParcelFileDescriptor pkg, long size, String zrif, byte[] rif,
+                                        Uri keysUri, GameImporter.Listener progress) throws IOException {
+        java.nio.file.Path root = new File(filesDir).toPath();
+        java.nio.file.Path staging = java.nio.file.Files.createTempDirectory(root, DecryptedDump.PACKAGE_STAGE_PREFIX);
+        try {
+            byte[] keys = readKeyBundle(keysUri);
+            try {
+                GameImporter.run(pkg.getFd(), size, zrif, rif, keys, staging.toString(), progress);
+            } finally {
+                java.util.Arrays.fill(keys, (byte) 0);
+            }
+            DecryptedDump.publishPackage(root, staging, () -> cancelFlag, message -> runOnUiThread(() -> {
+                if (!cancelFlag && !isFinishing() && !isDestroyed()) progressText.setText(message);
+            }));
+        } finally {
+            DecryptedDump.remove(staging);
+        }
+    }
+
+    private byte[] readKeyBundle(Uri uri) throws IOException {
+        byte[] buf = new byte[8193];
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("Cannot open the Vita key bundle.");
+            int count = 0;
+            while (count < buf.length) {
+                int n = in.read(buf, count, buf.length - count);
+                if (n == -1) break;
+                count += n;
+            }
+            if (count == buf.length) throw new IOException("The Vita key bundle is too large.");
+            return java.util.Arrays.copyOf(buf, count);
+        } finally {
+            java.util.Arrays.fill(buf, (byte) 0);
+        }
     }
 
     private ProgressBar progressBar;
@@ -987,17 +1088,23 @@ public class LauncherActivity extends Activity {
     }
 
     private void buildDumpImportUi() {
+        zrifField = null;
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(0xFF101820);
         col.setPadding(dp(24), dp(24), dp(24), dp(24));
         col.addView(label("Gravity Rush", 28, Color.WHITE));
-        col.addView(label("Import a ZIP of your own decrypted PCSA00011 01.01 dump. Put eboot.bin.elf, Gravite.psarc, and the original args.txt at the ZIP root. No PKG, license, or console keys are used.", 15, Color.WHITE));
+        col.addView(label("Choose how to import your copy of Gravity Rush (PCSA00011 01.01). A decrypted ZIP needs no license or Vita keys.", 15, Color.WHITE));
         Button pick = new Button(this);
         pick.setAllCaps(false);
         pick.setText("Choose decrypted dump ZIP");
         pick.setOnClickListener(v -> openPicker(REQ_DECRYPTED_ZIP));
         col.addView(pick);
+        Button pkg = new Button(this);
+        pkg.setAllCaps(false);
+        pkg.setText("Import PKG + license");
+        pkg.setOnClickListener(v -> buildPkgImportUi());
+        col.addView(pkg);
         setContentView(col);
     }
 

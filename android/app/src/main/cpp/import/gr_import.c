@@ -15,7 +15,6 @@
  */
 #include "gr_import.h"
 #include "gr_crypto.h"
-#include "gr_keys.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -184,7 +183,7 @@ static int license_load(Ctx *c) {
     }
     if (rn < 16) return fail(c, GR_ERR_LICENSE, "The zRIF text is too short.");
     uint8_t rif[2048];
-    long n = gr_zlib_inflate(raw, rn, rif, sizeof rif, GR_ZRIF_DICT, sizeof GR_ZRIF_DICT);
+    long n = gr_zlib_inflate(raw, rn, rif, sizeof rif, p->keys->zrif_dict, p->keys->zrif_dict_len);
     if (n < 0x100) return fail(c, GR_ERR_LICENSE, "The zRIF text could not be decoded. Copy it again completely (it is a long base64 string).");
     return license_from_rif(c, rif, (size_t)n);
 }
@@ -196,10 +195,11 @@ static int sfo_get(const uint8_t *d, size_t n, const char *key, char *out, size_
     for (uint32_t i = 0; i < cnt && 20 + 16 * (i + 1) <= n; i++) {
         const uint8_t *e = d + 20 + 16 * i;
         uint32_t ko = le16(e), len = le32(e + 4), doff = le32(e + 12);
-        if (kt + ko >= n || dt + doff + len > n) continue;
-        if (strncmp((const char *)d + kt + ko, key, n - kt - ko) == 0) {
+        uint64_t key_off = (uint64_t)kt + ko, value_off = (uint64_t)dt + doff;
+        if (key_off >= n || value_off > n || len > n - value_off) continue;
+        if (strncmp((const char *)d + key_off, key, n - key_off) == 0) {
             size_t k = len < cap - 1 ? len : cap - 1;
-            memcpy(out, d + dt + doff, k); out[k] = 0;
+            memcpy(out, d + value_off, k); out[k] = 0;
             return 0;
         }
     }
@@ -227,8 +227,12 @@ static void ctr_at(const Ctx *c, uint64_t off, uint8_t *buf, size_t n) {
     if (i < n) gr_aes_ctr_xor(&c->pkg_aes, ctr, buf + i, buf + i, n - i);
 }
 
+static int in_range(uint64_t off, uint64_t len, uint64_t size) {
+    return off <= size && len <= size - off;
+}
+
 static int src_read(Ctx *c, uint64_t off, void *buf, size_t n) {
-    if (off + n > c->p->src.size) return -1;
+    if (!in_range(off, n, c->p->src.size)) return -1;
     return c->p->src.read(c->p->src.ctx, off, buf, n);
 }
 
@@ -243,13 +247,13 @@ static int pkg_open(Ctx *c) {
     c->data_offset = be64(h + 0x20);
     memcpy(c->content_id, h + 0x30, 0x30); c->content_id[0x30] = 0;
     memcpy(c->pkg_iv, h + 0x70, 16);
-    if (c->file_count == 0 || c->file_count > 200000 || c->data_offset + (uint64_t)c->file_count * 32 > c->p->src.size)
+    if (c->file_count == 0 || c->file_count > 200000 ||
+        !in_range(c->data_offset, (uint64_t)c->file_count * 32, c->p->src.size))
         return fail(c, GR_ERR_PKG, "The .pkg header is damaged.");
     uint32_t key_type = be32(h + 0xE4) & 7;
     if (key_type < 2 || key_type > 4) return fail(c, GR_ERR_PKG, "Unsupported .pkg encryption (key type %u). Only PS Vita packages are supported.", key_type);
-    if (!GR_KEYS_ARE_REAL) return fail(c, GR_ERR_NOKEYS, "This build has no key material (keys_private.h was not generated).");
     GrAes ka; uint8_t main_key[16];
-    gr_aes_init(&ka, GR_PKG_KEYS[key_type - 2], 16);
+    gr_aes_init(&ka, c->p->keys->pkg[key_type - 2], 16);
     gr_aes_encrypt_block(&ka, c->pkg_iv, main_key);
     gr_aes_init(&c->pkg_aes, main_key, 16);
 
@@ -266,6 +270,8 @@ static int pkg_open(Ctx *c) {
         info_off += 8 + size;
     }
     if (!have_items) return fail(c, GR_ERR_PKG, "The .pkg has no file table.");
+    if (!in_range(items_off, (uint64_t)c->file_count * 32, c->p->src.size - c->data_offset))
+        return fail(c, GR_ERR_PKG, "The .pkg file table is out of range.");
     c->items_offset = items_off;
     if (content_type != 0x15) return fail(c, GR_ERR_PKG, "This .pkg is not a PS Vita game (content type 0x%X). Pick the game package, not DLC/theme/update.", content_type);
     if (sfo_size && sfo_size < 65536) {
@@ -320,8 +326,11 @@ static int pkg_extract(Ctx *c, int pass) {
         const uint8_t *e = tab + i * 32;
         uint32_t noff = be32(e), nsz = be32(e + 4), type = be32(e + 24) & 0xFF;
         uint64_t doff = be64(e + 8), dsz = be64(e + 16);
-        if (nsz == 0 || nsz > 1024 || c->data_offset + noff + nsz > c->p->src.size ||
-            (type != 4 && type != 18 && c->data_offset + doff + dsz > c->p->src.size)) { rc = fail(c, GR_ERR_PKG, "The .pkg file table is damaged (item %u).", i); break; }
+        uint64_t data_size = c->p->src.size - c->data_offset;
+        if (nsz == 0 || nsz > 1024 || !in_range(noff, nsz, data_size) ||
+            (type != 4 && type != 18 && !in_range(doff, dsz, data_size))) {
+            rc = fail(c, GR_ERR_PKG, "The .pkg file table is damaged (item %u).", i); break;
+        }
         char name[1100];
         uint8_t nb[1025];
         if (src_read(c, c->data_offset + noff, nb, nsz)) { rc = fail(c, GR_ERR_PKG, "Read error in the .pkg."); break; }
@@ -396,7 +405,12 @@ static int pfs_parse_filesdb(Ctx *c) {
         for (uint32_t j = 0; j < nfiles; j++) {
             const uint8_t *fh = b + 16 + j * 72;
             const uint8_t *inf = b + 16 + 9 * 72 + j * 16;
-            if (c->nents == cap) { cap = cap ? cap * 2 : 256; c->ents = (struct PfsEnt *)realloc(c->ents, cap * sizeof *c->ents); }
+            if (c->nents == cap) {
+                cap = cap ? cap * 2 : 256;
+                struct PfsEnt *ents = realloc(c->ents, cap * sizeof *ents);
+                if (!ents) return fail(c, GR_ERR_IO, "Out of memory reading files.db.");
+                c->ents = ents;
+            }
             struct PfsEnt *e = &c->ents[c->nents++];
             memset(e, 0, sizeof *e);
             e->parent = le32(fh);
@@ -419,8 +433,16 @@ static int pfs_parse_filesdb(Ctx *c) {
             par = c->ents[k].parent;
         }
         char full[1200]; full[0] = 0;
-        for (int k = nc - 1; k >= 0; k--) { strcat(full, comps[k]); if (k) strcat(full, "/"); }
+        size_t used = 0;
+        for (int k = nc - 1; k >= 0; k--) {
+            int wrote = snprintf(full + used, sizeof full - used, "%s%s", comps[k], k ? "/" : "");
+            if (wrote < 0 || (size_t)wrote >= sizeof full - used)
+                return fail(c, GR_ERR_PFS, "files.db: path is too long.");
+            used += (size_t)wrote;
+        }
+        if (par || (*full && !safe_rel(full))) return fail(c, GR_ERR_PFS, "files.db: invalid path.");
         e->path = strdup(full);
+        if (!e->path) return fail(c, GR_ERR_IO, "Out of memory reading files.db.");
     }
     return 0;
 }
@@ -442,7 +464,12 @@ static int pfs_parse_unicv(Ctx *c) {
         int zero = 1; for (unsigned k = 0; k < PAGE; k++) if (pg[k]) { zero = 0; break; }
         if (zero) { i++; continue; }
         if (memcmp(pg, "SCEIFTBL", 8)) { fclose(f); return fail(c, GR_ERR_PFS, "unicv.db: unexpected table header."); }
-        if (c->ntabs == cap) { cap = cap ? cap * 2 : 256; c->tabs = (struct PfsTab *)realloc(c->tabs, cap * sizeof *c->tabs); }
+        if (c->ntabs == cap) {
+            cap = cap ? cap * 2 : 256;
+            struct PfsTab *tabs = realloc(c->tabs, cap * sizeof *tabs);
+            if (!tabs) { fclose(f); return fail(c, GR_ERR_IO, "Out of memory reading unicv.db."); }
+            c->tabs = tabs;
+        }
         struct PfsTab *t = &c->tabs[c->ntabs++];
         memset(t, 0, sizeof *t);
         uint32_t maxn = le32(pg + 0x10), nsect = le32(pg + 0x14), ssize = le32(pg + 0x18);
@@ -451,7 +478,7 @@ static int pfs_parse_unicv(Ctx *c) {
         memcpy(t->dbseed, pg + 0x34, 20);
         uint64_t hdr_page = 1 + i;          /* absolute page of the table header */
         t->salt = (uint32_t)hdr_page;   /* the salt is the absolute page number of the table header */
-        uint64_t nblocks = nsect ? (nsect + maxn - 1) / maxn : 0;
+        uint64_t nblocks = ((uint64_t)nsect + maxn - 1) / maxn;
         if (nblocks) {
             gr_fseek(f, (int64_t)((hdr_page + 1) * PAGE), SEEK_SET);
             if (fread(sig, 1, PAGE, f) != PAGE) { fclose(f); return fail(c, GR_ERR_PFS, "unicv.db is truncated."); }
@@ -468,9 +495,9 @@ static void pfs_secret(const Ctx *c, uint32_t icv_salt, uint8_t out[20]) {
     size_t sl;
     if (c->files_salt == 0) { put_le32(salts, icv_salt); sl = 4; }
     else { put_le32(salts, c->files_salt); put_le32(salts + 4, icv_salt); sl = 8; }
-    gr_hmac_sha1(GR_PFS_HMAC_KEY1, 20, salts, sl, combo);
+    gr_hmac_sha1(c->p->keys->pfs_hmac1, 20, salts, sl, combo);
     uint8_t iv[16], ks[16];
-    memcpy(iv, GR_PFS_IV0, 16);
+    memcpy(iv, c->p->keys->pfs_iv, 16);
     gr_aes_cbc_encrypt(&c->drv_aes, iv, combo, out, 16);   /* iv now holds the last cipher block */
     gr_aes_encrypt_block(&c->drv_aes, iv, ks);
     for (int i = 0; i < 4; i++) out[16 + i] = combo[16 + i] ^ ks[i];
@@ -520,12 +547,12 @@ static int pfs_decrypt_file(Ctx *c, const char *rel) {
     {
         uint8_t mask[16], h20[20];
         if (tab->version > 1) {
-            gr_hmac_sha1(GR_PFS_HMAC_KEY0, 20, tab->dbseed, 20, h20);
+            gr_hmac_sha1(c->p->keys->pfs_hmac0, 20, tab->dbseed, 20, h20);
         } else {
             uint8_t salts[8]; size_t sl;
             if (c->files_salt == 0) { put_le32(salts, tab->salt); sl = 4; }
             else { put_le32(salts, c->files_salt); put_le32(salts + 4, tab->salt); sl = 8; }
-            gr_hmac_sha1(GR_PFS_HMAC_KEY0, 20, salts, sl, h20);
+            gr_hmac_sha1(c->p->keys->pfs_hmac0, 20, salts, sl, h20);
         }
         memcpy(mask, h20, 16);
         gr_fseek(f, 0, SEEK_SET);
@@ -571,15 +598,16 @@ static int self_to_elf(Ctx *c, const uint8_t *s, size_t n, uint8_t **elf_out, si
     uint32_t keyrev = s[9]; uint16_t sce_type = le16(s + 10);
     uint32_t meta_off = le32(s + 12);
     uint64_t hdr_len = le64(s + 16);
-    if (sce_type != 1 || hdr_len > n || meta_off + 48 + 64 > hdr_len) return fail(c, GR_ERR_SELF, "Unsupported eboot.bin header.");
+    if (sce_type != 1 || hdr_len > n || !in_range(meta_off, 48 + 64, hdr_len)) return fail(c, GR_ERR_SELF, "Unsupported eboot.bin header.");
     uint64_t appinfo_off = le64(s + 0x38), elf_off = le64(s + 0x40), phdr_off = le64(s + 0x48), seg_off = le64(s + 0x58);
-    if (appinfo_off + 32 > n || elf_off + 0x34 > n) return fail(c, GR_ERR_SELF, "eboot.bin: bad header offsets.");
+    if (!in_range(appinfo_off, 32, n) || !in_range(elf_off, 0x34, n)) return fail(c, GR_ERR_SELF, "eboot.bin: bad header offsets.");
     uint64_t sysver = le64(s + appinfo_off + 16);
     uint32_t self_type = le32(s + appinfo_off + 12);
     if (self_type != 8) return fail(c, GR_ERR_SELF, "eboot.bin is not an application SELF (type %u).", self_type);
     const uint8_t *eh = s + elf_off;
     uint32_t phnum = le16(eh + 44);
-    if (phnum == 0 || phnum > 16 || phdr_off + phnum * 32 > n || seg_off + phnum * 32 > n) return fail(c, GR_ERR_SELF, "eboot.bin: bad program headers.");
+    if (phnum == 0 || phnum > 16 || !in_range(phdr_off, phnum * 32, n) ||
+        !in_range(seg_off, phnum * 32, n)) return fail(c, GR_ERR_SELF, "eboot.bin: bad program headers.");
 
     int encrypted = 0;
     for (uint32_t i = 0; i < phnum; i++) if (le32(s + seg_off + i * 32 + 24) == 1) encrypted = 1;   /* plaintext == NO */
@@ -588,25 +616,25 @@ static int self_to_elf(Ctx *c, const uint8_t *s, size_t n, uint8_t **elf_out, si
     const uint8_t *sec_keys[16]; const uint8_t *sec_ivs[16]; int sec_seen[16] = {0};
     uint8_t *dec1 = NULL;
     if (encrypted) {
-        const GrSelfMetaKey *mk = NULL;
-        for (size_t i = 0; i < GR_SELF_META_KEY_COUNT; i++)
-            if ((int)keyrev == GR_SELF_META_KEYS[i].keyrev && sysver >= GR_SELF_META_KEYS[i].minver && sysver <= GR_SELF_META_KEYS[i].maxver) { mk = &GR_SELF_META_KEYS[i]; break; }
-        if (!mk) return fail(c, GR_ERR_SELF, "eboot.bin uses an unknown key revision (%u).", keyrev);
+        const GrImportKeys *keys = c->p->keys;
+        GrImportSelfKey mk = keys->self_meta(keys->ctx, keyrev, sysver);
+        if (!mk.key) return fail(c, GR_ERR_SELF, "eboot.bin uses an unknown key revision (%u).", keyrev);
         const uint8_t *dat = s + meta_off + 48;
         size_t dlen = (size_t)(hdr_len - meta_off - 48);
         GrAes a; uint8_t iv[16] = {0}, predec[16], dec_in[64], dec[64];
-        gr_aes_init(&a, GR_SELF_NPDRM_KEYS[keyrev >= 2 ? 1 : 0], 16);
+        gr_aes_init(&a, keys->self_npdrm[keyrev >= 2 ? 1 : 0], 16);
         gr_aes_cbc_decrypt(&a, iv, c->klic, predec, 16);
         gr_aes_init(&a, predec, 16);
         memset(iv, 0, 16);
         gr_aes_cbc_decrypt(&a, iv, dat, dec_in, 64);
-        gr_aes_init(&a, mk->key, 32);
-        memcpy(iv, mk->iv, 16);
+        gr_aes_init(&a, mk.key, 32);
+        memcpy(iv, mk.iv, 16);
         gr_aes_cbc_decrypt(&a, iv, dec_in, dec, 64);
         for (int i = 16; i < 32; i++) if (dec[i] || dec[i + 32]) return fail(c, GR_ERR_SELF, "eboot.bin metadata did not decrypt: the license key does not match this game.");
         gr_aes_init(&a, dec, 16);
         memcpy(iv, dec + 32, 16);
         size_t rest = (dlen - 64) & ~(size_t)15;
+        if (rest < 32) return fail(c, GR_ERR_SELF, "eboot.bin: missing segment metadata.");
         dec1 = (uint8_t *)malloc(rest);
         if (!dec1) return fail(c, GR_ERR_SELF, "Out of memory.");
         gr_aes_cbc_decrypt(&a, iv, dat + 64, dec1, rest);
@@ -627,7 +655,8 @@ static int self_to_elf(Ctx *c, const uint8_t *s, size_t n, uint8_t **elf_out, si
         uint32_t po = le32(ph + 4), pf = le32(ph + 16);
         if (pf && (size_t)po + pf > total) total = (size_t)po + pf;
     }
-    if (total < 0x34 + phnum * 32u || total > (256u << 20)) { free(dec1); return fail(c, GR_ERR_SELF, "eboot.bin: implausible ELF size."); }
+    if (!in_range(le32(eh + 28), phnum * 32u, total) || total < 0x34 + phnum * 32u ||
+        total > (256u << 20)) { free(dec1); return fail(c, GR_ERR_SELF, "eboot.bin: implausible ELF size."); }
     uint8_t *elf = (uint8_t *)calloc(1, total);
     if (!elf) { free(dec1); return fail(c, GR_ERR_SELF, "Out of memory."); }
     memcpy(elf, eh, 0x34);
@@ -639,7 +668,7 @@ static int self_to_elf(Ctx *c, const uint8_t *s, size_t n, uint8_t **elf_out, si
         if (!pf) continue;
         uint64_t so = le64(si), ssz = le64(si + 8);
         uint32_t compressed = le32(si + 16), plain = le32(si + 24);
-        if (so + ssz > n) { rc = fail(c, GR_ERR_SELF, "eboot.bin: segment %u is out of range.", i); break; }
+        if (!in_range(so, ssz, n)) { rc = fail(c, GR_ERR_SELF, "eboot.bin: segment %u is out of range.", i); break; }
         uint8_t *tmp = (uint8_t *)malloc(ssz ? (size_t)ssz : 1);
         if (!tmp) { rc = fail(c, GR_ERR_SELF, "Out of memory."); break; }
         memcpy(tmp, s + so, (size_t)ssz);
@@ -690,19 +719,20 @@ static void prune_extra(Ctx *c, const char *dir, const char *rel) {
 int gr_import_run(const GrImportParams *p, char *msg, size_t msg_cap) {
     Ctx *c = (Ctx *)calloc(1, sizeof(Ctx));
     int rc = 0;
-    char marker_tmp[1100];
+    char marker_tmp[1100] = "";
     if (!c) { snprintf(msg, msg_cap, "Out of memory."); return GR_ERR_IO; }
     c->p = p; c->msg = msg; c->msg_cap = msg_cap;
     snprintf(msg, msg_cap, "OK");
     uint8_t *elf = NULL; size_t elf_len = 0;
     uint8_t *self = NULL; size_t self_len = 0;
     if (!p || !p->src.read || !p->dest_root || !*p->dest_root) { rc = fail(c, GR_ERR_PARAM, "Bad parameters."); goto cleanup; }
+    if (!p->keys) { rc = fail(c, GR_ERR_NOKEYS, "No Vita decryption keys supplied."); goto cleanup; }
     snprintf(c->stage_root, sizeof c->stage_root, "%s/import_tmp", p->dest_root);
     snprintf(c->stage, sizeof c->stage, "%s/import_tmp/%s", p->dest_root, GR_TITLE_ID);
     snprintf(c->elf_tmp, sizeof c->elf_tmp, "%s/eboot.bin.elf.tmp", p->dest_root);
     snprintf(marker_tmp, sizeof marker_tmp, "%s/%s.tmp", p->dest_root, GR_IMPORT_MARKER);
 
-    report(c, GR_PH_PREPARE, 0, 1, "license");
+    if (report(c, GR_PH_PREPARE, 0, 1, "license")) { rc = fail(c, GR_ERR_CANCELLED, "Cancelled."); goto cleanup; }
     if ((rc = license_load(c))) goto cleanup;
     if ((rc = pkg_open(c))) goto cleanup;
     remove_tree(c->stage_root);
@@ -711,7 +741,7 @@ int gr_import_run(const GrImportParams *p, char *msg, size_t msg_cap) {
     /* keys derived from the klicensee for PFS: AES(drv) with drv = AES-dec(contract key, klicensee) */
     {
         GrAes ca; uint8_t drv[16];
-        gr_aes_init(&ca, GR_PFS_CONTRACT_KEY0, 16);
+        gr_aes_init(&ca, p->keys->pfs_contract, 16);
         gr_aes_decrypt_block(&ca, c->klic, drv);
         gr_aes_init(&c->drv_aes, drv, 16);
     }
@@ -767,7 +797,7 @@ int gr_import_run(const GrImportParams *p, char *msg, size_t msg_cap) {
         }
 
     /* commit */
-    report(c, GR_PH_FINISH, 0, 1, "finishing");
+    if (report(c, GR_PH_FINISH, 0, 1, "finishing")) { rc = fail(c, GR_ERR_CANCELLED, "Cancelled."); goto cleanup; }
     {
         char final_app[1100], final_parent[1100], final_elf[1100], marker[1100];
         snprintf(final_parent, sizeof final_parent, "%s/ux0/app", p->dest_root);
