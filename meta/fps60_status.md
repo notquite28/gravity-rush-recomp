@@ -1,4 +1,90 @@
-# 60 fps variant - status (2026-11-28)
+# 60 fps variant - status
+
+## 2026-12-05: Retroid opening cutscene runs too fast at 60 fps
+
+Unresolved. Matched recordings on the Retroid Pocket 6 show roughly 2x faster
+in-engine camera and scene progression at 60 fps. The prerecorded intro movie
+plays at the same speed in both modes. Use 30 fps until the timing bug is fixed.
+The older desktop conclusions below do not establish correct timing for this
+Android build.
+
+Bootstrap 0.3.6 changes menu access and the Android version metadata, not the
+guest timing patches. The 0.3.5 measurements below remain the regression
+baseline. No timing fix or new physics validation is part of 0.3.6.
+
+### Tested configuration
+
+- Signed bootstrap APK 0.3.5, version code 8, ARM64.
+- Imported compiled game and shader cache from the OnePlus, not a fresh guest
+  recompilation for this test. Game cache key
+  `9c9f6be21d753fa9661e4a626aeea307a996f847ee729de97a8572393d247ebf`.
+- Both runs used 1x internal resolution, widescreen enabled, and Turnip
+  Mesa 27.0.0-devel, git `2648b2059f`.
+- Startup logs confirmed `fps=30` and `fps=60`. Steady `PERF fps:` windows
+  measured about 29.9 to 30.1 and 60.0 to 60.1 respectively. The difference
+  is not the old 20 fps stock-mode baseline described below.
+
+### Measurements
+
+Intervals compare matching scene positions, not time since launch or the first
+touch. Downscaled frame matching sampled the opening at 10 Hz and the later
+sequence at 5 Hz. Treat these as approximate scene timings, not exact physics
+integration measurements.
+
+| Matched segment | 30 fps elapsed | 60 fps elapsed |
+|---|---:|---:|
+| Opening camera movement | 6.0 s | 2.9 s |
+| Post-fall camera/scene progression | 3.4 s | 1.6 s |
+
+Opening landmarks occur at 26.0 and 32.0 seconds in `30fps.mp4`, versus 20.9
+and 23.8 seconds in `60fps.mp4`. Post-fall landmarks occur at 53.0 and 56.4
+seconds in `30fps-apple-matched.mp4`, versus 52.8 and 54.4 seconds in
+`60fps-physical.mp4`.
+
+The prerecorded sequence has 136 textured frame matches spanning the 75 to
+145 second comparison window. Their timestamps satisfy
+`60fps-physical time = 30fps-apple-matched time - 2.2 seconds`, with slope
+1.0 at the sampled resolution. The different start offset is not a playback
+speed difference.
+
+### Reproduction and limits
+
+1. Keep graphics settings and driver unchanged between modes. Confirm selected
+   mode, actual presentation rate, and actual Vulkan driver in the native log.
+2. Record the opening camera move through the "Tap the Apple" prompt.
+3. Tap the apple physically until it detaches. The user reported about three
+   taps in the matched 30 fps run. Earlier injected ADB touches did not trigger
+   the fall, so do not use the first attempted tap as the timing origin.
+4. Let the automatic apple sequence and prerecorded intro play without skipping.
+   Advance the cat dialogue normally afterward; it waits for user input.
+5. Compare matching visual landmarks. Exclude boot/loading delays, time waiting
+   for touch, and dialogue waiting time.
+
+This confirms incorrect in-engine cutscene timing. It does not isolate the
+Havok gravity solver, prove that all cutscenes are affected, or identify the
+responsible patch. No code fix was made. The device was left at 30 fps and 1x;
+its original resolution was 2x.
+
+### Evidence and next investigation
+
+Private recordings, native logs, frame-match CSVs, and `comparison.json` are
+preserved outside the repository in
+`~/Downloads/gr-cutscene-comparison-2026-12-05/` on the test PC. Do not commit
+or redistribute these game-derived captures or private logs.
+
+- First verify that the imported guest cache selects the intended 60 fps
+  function table and applies the expected boot-time data patches. A host
+  `fps=60` line alone does not prove that the guest timing patches took effect.
+- Trace the opening camera and apple sequence's timeline/animation updates.
+  Check elapsed-time consumers and per-frame script counters separately.
+  `meta/timing.md` documents known frame-counted `wait()` loop hazards, but
+  this test did not establish that they caused this regression.
+- Fix generators or the verified patch pipeline, not `gen*/` or the input ELF.
+  Require zero rejected patches, rebuild the guest cache, and replay both
+  modes against these same visual landmarks.
+- Recheck the prerecorded movie after any fix. Its playback rate currently
+  matches between modes. Test gameplay physics separately before claiming
+  that the physics solver is corrected.
 
 ## UPDATE 2026-11-28: the 6 rejected sites are now patched (219/219), 120 fps set generated
 - `tools/patches60.py` keeps the generic "same insn, immediate-only" verifier, plus an explicit `SANCTIONED_REWRITES` table for the 6 form-changing sites

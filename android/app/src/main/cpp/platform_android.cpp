@@ -1733,12 +1733,6 @@ Java_com_gravityport_app_MainActivity_nativeRecenterMotion(JNIEnv *env, jobject 
     gr_platform_recenter_motion("ui");
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_gravityport_app_MainActivity_nativeShouldShowRecenterButton(JNIEnv *env, jobject thiz) {
-    (void)env; (void)thiz;
-    return (g_recenter_mode == RecenterMode::Button) ? JNI_TRUE : JNI_FALSE;
-}
-
 /* ---- on-screen touch controls (MainActivity.TouchControls) ----
  * id: 0 CROSS 1 CIRCLE 2 SQUARE 3 TRIANGLE 4 L1 (Vita L) 5 R1 (Vita R, float) 6 L2 7 R2 8 START 9 SELECT 10 R3 (camera reset) 11 L3 */
 extern "C" JNIEXPORT void JNICALL

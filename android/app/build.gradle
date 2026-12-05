@@ -32,8 +32,8 @@ android {
         buildConfigField 'boolean', 'GR_BOOTSTRAP', String.valueOf(bootstrapTools != null)
         minSdk 29
         targetSdk 35
-        versionCode (bootstrapTools == null ? 2 : 8)
-        versionName (bootstrapTools == null ? '0.2.0' : '0.3.5')
+        versionCode (bootstrapTools == null ? 2 : 9)
+        versionName (bootstrapTools == null ? '0.2.0' : '0.3.6')
 
         ndk {
             // -Pabis=x86_64 (or arm64-v8a) builds one ABI only (the generated code takes a while per ABI)

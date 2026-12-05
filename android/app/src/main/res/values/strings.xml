@@ -3,6 +3,7 @@
     <string name="app_name">Gravity Rush</string>
     <string name="share_log">Share Log</string>
     <string name="recenter_gyro">Recenter</string>
+    <string name="open_game_menu">Open game menu</string>
     <string name="menu_resume">Resume</string>
     <string name="menu_performance_on">Show performance overlay</string>
     <string name="menu_performance_off">Hide performance overlay</string>

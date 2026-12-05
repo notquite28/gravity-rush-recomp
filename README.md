@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>The PS Vita classic, running natively on Android phones and Windows PCs: no emulator.</b><br>
-  60 fps · experimental 120 fps · widescreen · higher resolution · gyro · gamepad &amp; touch
+  30 fps · experimental 60/120 fps · widescreen · higher resolution · gyro · gamepad &amp; touch
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ with improvements the Vita couldn't do.
 
 | | Original PS Vita | This port |
 | :-- | :-- | :-- |
-| Frame rate | 30 fps | **60 fps**, experimental **120 fps** |
+| Frame rate | 30 fps | Stock **30 fps**, patched **60 fps** with known cutscene timing issues; experimental **120 fps** |
 | Screen | 960×544, 16:9 | Higher resolution, **widescreen** for modern phones (HUD placed at the edges) |
 | Controls | Vita buttons, touch, gyro | Bluetooth/USB **gamepads**, on-screen **touch controls**, phone **gyro** |
 | Graphics | Vita GPU | **Vulkan** (tested on Adreno 830 / Samsung Galaxy S25+, and NVIDIA on PC) |
@@ -43,6 +43,8 @@ with improvements the Vita couldn't do.
 [The original port](https://github.com/h5nlol/GRportStaticRecomp) already provided the static recompiler, Vulkan renderer, shader translator, Android PKG importer, Windows host, and experimental 60/120 fps patches. This fork adds:
 
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
+- **Guided setup and build transfer.** First-time setup walks through Import, Graphics, Controls, and Ready. Export a compatible compiled build ZIP to another Android device to avoid recompiling there; game data and saves move separately.
+- **In-game settings cog.** A single top-right button opens Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. No held Back gesture is needed.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
 - **Performance monitoring.** The Android overlay shows presented FPS, CPU load, process and system memory, battery temperature, and Android thermal status. Export a CSV from the in-game menu to compare runs.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
@@ -52,8 +54,9 @@ with improvements the Vita couldn't do.
 
 ## Status
 
-- The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. The Retroid Pocket 6 passed the opening cutscene at 60 fps after the timing fix; heavier scenes still drop below 60 fps.
-- The separate ARM64 bootstrap builds both rates offline. After the initial build, select 30 or 60 fps before Play; both use the same cached module and shaders. See [PROGRESS.md](PROGRESS.md) for device test coverage.
+- The bootstrap version is **0.3.6**, Android version code **9**. This menu-access patch retains the compatible 0.3.5 guest and shader caches. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
+- The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
+- The ARM64 bootstrap builds both rates offline and reuses compatible game and shader caches independently. A matched Retroid Pocket 6 test of bootstrap 0.3.5 found roughly 2x faster in-engine intro progression at 60 fps, while the prerecorded movie played at the same speed. Use **30 fps** for now. See [the timing investigation](meta/fps60_status.md) and [PROGRESS.md](PROGRESS.md).
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
@@ -67,6 +70,33 @@ The only APK intended for [GitHub Releases](https://github.com/notquite28/gravit
 To import a PKG without a `.grkeys` file, select the package and matching license, then tap **Download Vita3K sources and import**. The app caches the keys privately after a successful import. Future imports can use cached keys, a local bundle, or a decrypted ZIP offline. See the [import guide](BUILD.md#import-a-pkg-and-license) for requirements. Release drafts are not public downloads.
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
+
+## Android setup and controls
+
+Install the bootstrap APK without uninstalling an existing copy if you want to
+keep its data. On a new installation, follow **Import → Graphics → Controls →
+Ready** using your own supported dump. Start with 30 fps and the System driver.
+Lower the internal resolution if performance is poor.
+
+The launcher has **Graphics**, **Controls**, **Saves & data**, and **App** tabs.
+Settings save automatically and apply on the next Play. **Run setup guide**
+under App reopens the guide without resetting your choices. The first Play
+builds game code and shaders offline; later launches reuse compatible output.
+
+In bootstrap 0.3.6, tap the **settings cog in the top-right corner**. Recenter and Share log
+are inside that menu rather than separate floating buttons. The cog stays
+visible even if an older installation hid the shortcut buttons. A held physical
+Back button remains an alternative, but a held Android Back gesture is not
+required. Returning to Graphics & control settings or quitting loses progress
+since the last save.
+
+To move devices, use **Saves & data → Export compiled build ZIP** on the source,
+then **Import compiled build ZIP** on the destination with the same compatible
+bootstrap release. Import the game data separately and transfer saves through
+the save controls. Compiled ZIPs contain game-derived native code; keep them
+private and import only trusted exports. See [BUILD.md](BUILD.md) for import,
+transfer, driver, and performance instructions.
+
 
 ---
 
@@ -90,8 +120,8 @@ This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong
   - `input`: buttons, sticks, touch, motion
 - **Shader translator** (`shadertool/`): converts the game's GPU shaders (GXP, SGX543 USSE) to SPIR-V offline.
 - **Frame-rate patches** (`tools/patches60.py`): the game's logic runs on a fixed 30 fps step. These verified binary
-  patches change the step and rescale per-frame constants (movement, camera, projectiles, combos) so the game plays
-  at the same speed at 60 and 120 fps.
+  patches change the step and rescale per-frame constants for 60 and 120 fps. Byte verification does not prove
+  correct gameplay timing; the Android 60 fps in-engine intro currently runs too fast.
 - **Hosts**: `android/` (Java launcher + NDK native code, AAudio, gamepad/touch/gyro, PKG import and
   decryption of *your own* game package) and `desktop/` (SDL2, Windows).
 

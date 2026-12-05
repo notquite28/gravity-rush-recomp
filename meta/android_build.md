@@ -2,6 +2,25 @@
 
 These are historical notes for the private standard APK. For current GitHub APK installation and import instructions, see [the bootstrap guide](../BUILD.md#offline-android-bootstrap).
 
+## Current bootstrap 0.3.6
+
+The ARM64 bootstrap uses version code 9. Update an existing bootstrap in place
+with the same signer to preserve imported data, saves, settings, drivers, and
+compatible compiled caches. The top-right settings cog opens the in-game menu;
+Recenter and Share Log are inside it rather than separate floating shortcuts.
+The old hide-shortcuts setting cannot remove this menu entry point.
+
+The cog preview was installed and opened on the Retroid without rebuilding its
+game cache or changing settings. An isolated Android 15 NativeActivity UI check
+also exercised the menu with gesture navigation enabled. The version bump does
+not change guest timing: 60 fps in-engine intro progression remains too fast.
+Use 30 fps and see [the timing investigation](fps60_status.md).
+
+For guided import/setup, compiled-build transfer, driver selection, signing,
+and release auditing, use [BUILD.md](../BUILD.md). The older standard-APK
+instructions below are not the current public bootstrap installation flow.
+
+
 Status (2026-11-27): the real runtime + generated code (`gen/`) run on Android. Verified on the x86_64 emulator `grport`
 (API 35, Vulkan via host GPU): health warning -> opening 3D scene (floating island, apple tree) -> "Tap the Apple"
 (real touch input works) -> apple falls -> black frame (= the known avPlayer/movie stall, same as desktop).
@@ -165,8 +184,8 @@ What changed for the tester
   (30 / 60 fps), internal resolution (0.75x..3x, default 2x), PS4-style triggers on/off, left-stick multiplier (default 1.4x),
   FPS overlay, verbose performance log, "skip this screen next time". Settings are saved to `FILES/gr_settings.txt` (KEY=VALUE, same
   syntax as gr_env.txt, which still overrides it).
-- **Exit/menu**: hold the **Back** button (or Back gesture held) in game -> menu: Resume / FPS overlay on-off / Recenter gyro / Share log /
-  Graphics & control settings (restarts into the launcher) / Quit game. Quit kills the game process.
+- **Exit/menu**: tap the top-right settings cog in game for Resume / performance overlay / Recenter / Share log / Share performance CSV /
+  touch controls / Graphics & control settings / Quit game. A held physical Back button remains an alternative; held Back gestures are not required. Settings and Quit warn before ending the game process.
 - **Controls**: Android L1 = Vita L, R1 = Vita R (R1 = gravity float). (Before, L1/R1 produced the PSTV L1/R1 bits that the game ignores,
   and the triggers were the Vita shoulders: that was the swap.) L2/R2 are the PS4 Remastered extras, implemented by synthesising the
   front-touch gestures the Vita game expects: **L2 + R2 held = Gravity Slide** (two fingers at the bottom corners, default
@@ -264,13 +283,13 @@ What changed for the tester (no new settings):
 - gxm: uniform buffers the shader does not use are skipped per draw (needs `assets/shaders/*.json`, already bundled and re-extracted on update), direct depth sampling (about half the depth copies gone), submit batching (~13 -> ~7 submits/frame). Desktop: ~16 -> ~9-11 us per sceGxmDraw.
 - codegen: native fp32 fast path for normal inputs (exact slow path otherwise; 0 mismatches over 1e9 pairs), direct-mapped `rt_lookup` table. Expected: less guest CPU in both 30 and 60 fps modes (GraviteMain/Havok/Draw threads).
 - Includes everything from waves 3-5 (hang fix, widescreen, import, crash fixes).
-Tester instructions: install the new APK over the old one (do NOT uninstall), Play as usual. Play ~2 min in the city (fighting if possible), then Back-hold menu -> Share Log and send it.
+Tester instructions: install the new APK over the old one, do not uninstall. Play as usual, then use the top-right cog menu -> Share Log to export diagnostics.
 Compare in the log: `PERF fps`, `PERF host CPU`, `PERF cpu freq`, `PERF gpu` lines, the `PERF   <thread>` table (DrawThread / VisibilityTestThread CPU% and sceGxmDraw %, wave 4 city: 69%/65%), the `GXM:` profile lines; also report hangs (>10 s frozen) and crashes.
 Build notes: no compile errors, no source edits needed. Libs grew (unstripped 65 -> 88 MB; in-APK 76 MB each) because of the inlined fp32 fast path, so the APK is ~64 MB (was 48 MB).
 Smoke test (x86_64 AVD `grport`, installed over the wave 5 APK): launcher OK, Play -> "GXM: widescreen on", opening apple-tree scene rendering ~2.5 min in, no native crash signal. Not verified on hardware.
 
 ## 10. Wave 7 (Nov 28): controls round 2 (feedback_s25_6 items 7-11)
-Settings are in the launcher (Controls section) and mirrored in the in-game Back-hold menu where noted.
+Settings are in the launcher Controls section and mirrored in the in-game cog menu where noted.
 - **Gravity Slide steering with the left stick (item 7)**: while L2+R2 (or the virtual L2/R2) are held, the two synthesised slide fingers move together
   horizontally with left stick X (`platform_android.cpp: synth_touches_locked`). Max travel = `GR_SLIDE_STEER` x panel width (default 0.20, `0` = fingers
   static as before; launcher slider "Gravity Slide stick steering", 0..60 %); the offset is slew-limited (1.6 panel widths/s) so the game sees a moving
@@ -286,14 +305,13 @@ Settings are in the launcher (Controls section) and mirrored in the in-game Back
   (FUN_813cdb40) turns into result "Yes" exactly like the Yes tap; the game's own cancel (Circle, `DAT_81683ec8` bit 3) already answers No. Cross is masked from
   the game while a popup is open. `GR_CROSS_YES=0` disables. Log: `Cross -> Yes on popup instance N`. Derived from the decompilation + the Lua scripts in the psarc
   (sm01_a.lua / EventScript_Common.lua); NOT yet exercised in a running game (no quest popup reached on the desktop/emulator).
-- **Hide overlay buttons (item 10)**: launcher toggle "Hide overlay buttons" (pref `hide_overlay`) or `GR_HIDE_OVERLAY=1` in gr_env.txt; also toggled live in the Back-hold menu.
-  The menu always offers Share log / Recenter.
+- **Menu access**: the top-right settings cog replaces the separate Recenter and Share log shortcuts. Both actions remain in the menu. The cog is always visible; the obsolete `hide_overlay` preference and `GR_HIDE_OVERLAY` override no longer hide it. This avoids locking gesture-navigation users out of the menu.
 - **On-screen touch controls (item 11)**: `TouchControls.java` (+ JNI `nativeTouchButton/nativeTouchStick` in MainActivity -> `platform_android.cpp`
   g_vk_*/g_vstick, merged into `plat_get_input` like a gamepad, so L2+R2 slide, R2 dodge, stick multiplier, L3/R3 chords all work). One non-focusable PopupWindow per
   control (split touch), so touches outside the controls still reach the game as Vita front touch. Layout (landscape): left stick bottom-left, face buttons
   bottom-right, camera (right) stick left of them, "Cam" (R3) above it, L2/L1 and R2/R1 on the screen edges at 20-45 % height, Select/Start small at the bottom
   centre; sizes scale with screen height (min 44 dp), semi-transparent, centre of the screen free. Setting: Auto (default: shown only while no gamepad is
-  connected, re-evaluated on plug/unplug), Always on, Off (launcher radio group, in-game Back-hold menu item cycles, `GR_TOUCH_CONTROLS=auto|1|0` in gr_env.txt).
+  connected, re-evaluated on plug/unplug), Always on, Off, selected in the launcher or cycled in the cog menu, `GR_TOUCH_CONTROLS=auto|1|0` in gr_env.txt.
   L1/R1 = Vita L/R (R1 = float).
 
 ## 11. Wave 7 tester build (Nov 28): HUD/aspect + render fixes + controls round 2  (APK only, install over the old one)

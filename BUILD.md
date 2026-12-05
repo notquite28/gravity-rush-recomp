@@ -54,6 +54,12 @@ Build the APK on a Linux host without a game dump, private importer header, anal
 
 This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
 
+Bootstrap 0.3.6 uses Android version code 9 and keeps the 0.3.5 guest and shader
+build identities. Its menu changes do not require rebuilding a compatible
+compiled cache. Update in place with the same signing certificate to retain
+game data, saves, settings, imported drivers, and cached builds. Do not uninstall
+or clear app data. This patch does not fix the known 60 fps cutscene timing bug.
+
 Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Staging also uses CMake 3.31.6 and Ninja from the Android SDK. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
 
 ```sh
@@ -106,6 +112,11 @@ First-time imports continue through **Import → Graphics → Controls → Ready
 
 The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under Graphics, and performance logging is under App.
 
+The bootstrap 0.3.5 Retroid comparison found roughly 2x faster in-engine opening
+camera and scene progression at 60 fps. The prerecorded intro movie matched
+between modes. This does not isolate the physics solver or establish correct
+timing elsewhere. Use 30 fps until fixed; see [the investigation](meta/fps60_status.md).
+
 Updating from the Vita3K-source download build? Install over the old APK without clearing data. When **Reuse the previous game build?** appears, choose **Reuse** only if the existing game was built by that version. The old cache does not record its build inputs. If there is no compatible, complete candidate, only missing or changed parts are built. If the native loader rejects a prepared game library, the next **Play** rebuilds that library and keeps compatible shaders and saves.
 
 ### Move a compiled build to another Android device
@@ -114,16 +125,30 @@ On the source device, open **Saves & data → Export compiled build ZIP**. Insta
 
 The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. Transfer saves separately.
 
+### Open the in-game menu
+
+In bootstrap 0.3.6, tap the **settings cog in the top-right corner**. It opens Resume, the performance
+overlay toggle, Recenter, Share log, Share performance CSV, touch controls,
+Graphics & control settings, and Quit game. Recenter and Share log no longer
+have separate floating shortcuts.
+
+The cog is always available, including on installations that previously hid the
+shortcuts. The old hide-shortcuts setting and `GR_HIDE_OVERLAY` override no longer
+hide the menu. A held physical Back button remains an alternative. Do not rely
+on holding a Back gesture with Android gesture navigation.
+
+Opening the menu does not restart the game. Graphics & control settings and
+Quit game ask for confirmation because progress since the last save is lost.
 
 ### Compare performance runs
 
-Enable **Performance overlay** in the launcher or the in-game Back-hold menu. It shows presented FPS, mean frame interval, game-process CPU and PSS, and system RAM used/total. **Bat** is battery temperature; **SoC** is the hottest readable CPU/GPU thermal zone. **Throttle None** means Android reports no thermal throttling.
+Enable **Performance overlay** in the launcher or the in-game cog menu. It shows presented FPS, mean frame interval, game-process CPU and PSS, and system RAM used/total. **Bat** is battery temperature; **SoC** is the hottest readable CPU/GPU thermal zone. **Throttle None** means Android reports no thermal throttling.
 
 On Adreno devices that expose the counters to the app, the overlay also shows device-wide GPU busy percentage, current/maximum GPU clock, and the game's KGSL kernel allocations. This memory figure does not include imported buffers or other GPU allocation categories. It uses shared system RAM; don't add it to PSS. Unreadable counters show a dash and are blank in the CSV.
 
 **GPU queue/frame** averages the elapsed graphics-queue span for frames whose presents were accepted by Vulkan. It includes gaps between the first and last scene or upload timestamps and can overlap work from earlier submissions. It does not explicitly time the swapchain blit, and it measures neither GPU busy time nor display latency. It needs timestamp support from the active Vulkan driver.
 
-Use **Share performance CSV** from the Back-hold menu to save a run. For a fair comparison, start each run at a similar battery temperature and compare the same scene at the same resolution, with only the frame rate or driver changed. Export each run before starting the next.
+Use **Share performance CSV** from the cog menu to save a run. For a fair comparison, start each run at a similar battery temperature and compare the same scene at the same resolution, with only the frame rate or driver changed. Export each run before starting the next.
 
 ## Manual generation and Windows
 
@@ -150,7 +175,39 @@ cmake --build build --target grport
 
 ## Signing, verification, and CI
 
-- For a local release, run `(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")`. It produces `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Run `python android/tools/verify_bootstrap_apk.py APK "$kit"` before signing. It rejects unexpected files and compares the packaged importer byte for byte against the key-free library built when staging the kit.
+### Build a signed bootstrap release
+
+Use the staged key-free kit and the existing update keystore. The release
+variant is not debuggable. Build and audit the unsigned APK, align it before
+signing, then verify the signed artifact. `apksigner` prompts for keystore
+passwords; keep them out of source and shell history.
+
+```sh
+(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")
+unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
+apk=/private/output/gravity-rush-bootstrap-0.3.6-arm64.apk
+bt="$ANDROID_HOME/build-tools/35.0.0"
+python android/tools/verify_bootstrap_apk.py "$unsigned" "$kit"
+"$bt/zipalign" -P 16 -f 4 "$unsigned" "$apk"
+"$bt/apksigner" sign --ks "$keystore" "$apk"
+"$bt/apksigner" verify --verbose --print-certs "$apk"
+"$bt/zipalign" -c -P 16 4 "$apk"
+python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
+```
+
+Set `kit`, `keystore`, and the output location to your local paths. The output
+directory must exist. The payload audit rejects unexpected files and compares
+the packaged importer byte for byte against the staged key-free library.
+Confirm package `com.gravityport.app.bootstrap`, version name `0.3.6`, version
+code `9`, ARM64 ABI, and the expected signing certificate before distributing.
+For an existing 0.3.5 installation, compare `assets/game-build-keys.json` before
+promising cache reuse. Verify a SHA-256 checksum after copying the final APK.
+
+Building a release APK does not publish a GitHub release or install an update.
+Public distribution still requires the corresponding source and notices below.
+
+### Release checks and CI
+
 - On the device, check `fps=` for the loaded mode, `PERF fps:` for presentation rate, and `Vulkan driver:` for the active driver. `adb logcat -d -s GravityPort` reads recent messages. Test a second Play for bootstrap cache reuse. For Vulkan changes, `runtime/gxm/test/` provides a pixel test; see [AGENTS.md](AGENTS.md).
 - `.github/workflows/android-bootstrap.yml` builds without any game files, signs with `GR_BOOTSTRAP_SIGNING_KEYSTORE_B64`, checks `GR_BOOTSTRAP_CERT_SHA256`, and re-audits the signed payload. It attaches the installable `gravity-rush-bootstrap-arm64.apk` to an unpublished `bootstrap-v*` draft. Before publishing, verify first Play from an empty game cache and make the corresponding source available alongside the APK as described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#offline-android-bootstrap-toolchain). Do not attach the private standard build.
 - In-place updates require `com.gravityport.app.bootstrap`, the same signing certificate, and a version code that is not lower than the installed one. Launcher-only updates reuse the game build and keep saves. Restage the kit for releases: `game-build-keys.json` records the guest and shader inputs. Bump the version in `runtime/guest_host_abi.h` when changing the guest/host data layout or a symbol used by compiled guest code. Update the shader ABI contract for changes that affect translated shaders. Keep the signing key and Age identity out of source and release assets.

@@ -65,7 +65,6 @@ public class LauncherActivity extends Activity {
     private static final String P_SETUP_STEP = "setup_step";
     static final String P_SKIP = "skip_launcher";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
-    static final String P_HIDE_OVERLAY = "hide_overlay";   // hide the Share Log / Recenter buttons
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
     static final String P_STEER = "slide_steer_pct";       // gravity slide stick steering: finger travel, % of panel width (0 = off)
     static final String EXTRA_SHOW_SETTINGS = "show_settings";
@@ -570,8 +569,7 @@ public class LauncherActivity extends Activity {
         col.addView(tilt);
 
         addTouchSettings(col);
-        col.addView(toggle("Hide floating shortcut buttons", P_HIDE_OVERLAY, false));
-        hint(col, "Recenter and Share log remain available by holding Back in game.");
+        hint(col, "Tap the settings cog at the top-right in game for Recenter, Share log, performance controls, and settings.");
 
         col = settingsPanel(pages);
         col.addView(section("Saves"));

@@ -6,8 +6,10 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
@@ -24,8 +26,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
+import android.widget.ImageButton;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -64,7 +65,7 @@ public class MainActivity extends NativeActivity {
         return new String[] {driver.id, getApplicationInfo().nativeLibraryDir, directory, driver.libraryName};
     }
 
-    private PopupWindow shareOverlayPopup;
+    private PopupWindow menuOverlayPopup;
     private PopupWindow performancePopup;
     private final Handler performanceHandler = new Handler(Looper.getMainLooper());
     private final Runnable showPerformancePopup = this::updatePerformanceOverlay;
@@ -83,7 +84,6 @@ public class MainActivity extends NativeActivity {
     private native String nativeGetLogPath();
     private native void nativeSetDisplayRotation(int rotation);
     private native void nativeRecenterMotion();
-    private native boolean nativeShouldShowRecenterButton();
     private native long nativeGetPresentCount();
     private native long nativeBeginGpuTiming();
     private native void nativeEndGpuTiming(long generation);
@@ -92,7 +92,7 @@ public class MainActivity extends NativeActivity {
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
 
-    // ---- on-screen touch controls + overlay button visibility (settings: LauncherActivity.P_TOUCH / P_HIDE_OVERLAY) ----
+    // ---- on-screen touch controls (setting: LauncherActivity.P_TOUCH) ----
     private TouchControls touchControls;
     private android.hardware.input.InputManager.InputDeviceListener padListener;
 
@@ -104,11 +104,6 @@ public class MainActivity extends NativeActivity {
         if (m.equals("1") || m.equals("on")) return "on";
         if (m.equals("0") || m.equals("off")) return "off";
         return "auto";
-    }
-
-    private boolean hideOverlayButtons() {
-        return getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).getBoolean(LauncherActivity.P_HIDE_OVERLAY, false)
-                || envFlag("GR_HIDE_OVERLAY", false);
     }
 
     /** value of KEY=... in gr_settings.txt / gr_env.txt (gr_env.txt wins), else def */
@@ -282,12 +277,12 @@ public class MainActivity extends NativeActivity {
         hidePerformanceOverlay();
         if (performance != null) performance.close();
         unregisterDisplayRotationListener();
-        if (shareOverlayPopup != null) {
+        if (menuOverlayPopup != null) {
             try {
-                shareOverlayPopup.dismiss();
+                menuOverlayPopup.dismiss();
             } catch (IllegalArgumentException ignored) {
             }
-            shareOverlayPopup = null;
+            menuOverlayPopup = null;
         }
         super.onDestroy();
     }
@@ -387,27 +382,24 @@ public class MainActivity extends NativeActivity {
         decorView.post(this::updateTouchControls);
     }
 
-    private Button makeOverlayButton(int textResId) {
-        Button btn = new Button(this);
-        btn.setText(textResId);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        btn.setAllCaps(false);
-        btn.setFocusable(false);
-        btn.setFocusableInTouchMode(false);
+    private ImageButton makeMenuButton() {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(R.drawable.ic_game_menu);
+        button.setContentDescription(getString(R.string.open_game_menu));
+        button.setTooltipText(getString(R.string.open_game_menu));
+        button.setFocusable(false);
+        button.setFocusableInTouchMode(false);
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xCC182436);
-        bg.setCornerRadius(dpToPx(8));
-        bg.setStroke(dpToPx(1), 0xE656B6F7);
-        btn.setBackground(bg);
-
-        int padH = dpToPx(12);
-        int padV = dpToPx(6);
-        btn.setPadding(padH, padV, padH, padV);
-        btn.setMinimumHeight(0);
-        btn.setMinimumWidth(0);
-        return btn;
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xCC182436);
+        background.setCornerRadius(dpToPx(12));
+        background.setStroke(dpToPx(1), 0xE656B6F7);
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x6656B6F7), background, null));
+        int padding = dpToPx(12);
+        button.setPadding(padding, padding, padding, padding);
+        button.setOnClickListener(v -> showGameMenuUi());
+        return button;
     }
 
     private void showOverlayControls() {
@@ -419,56 +411,32 @@ public class MainActivity extends NativeActivity {
             decorView.post(this::showOverlayControls);
             return;
         }
-        if (shareOverlayPopup != null && shareOverlayPopup.isShowing()) {
+        if (menuOverlayPopup != null && menuOverlayPopup.isShowing()) {
             return;
-        }
-        if (hideOverlayButtons()) {
-            return;   // Share Log / Recenter stay available in the Back-hold menu
         }
 
         // NativeActivity calls getWindow().takeSurface(this), so Views inside DecorView
         // are not drawn; a non-focusable PopupWindow renders reliably on top.
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-
-        boolean showRecenter = true;
-        try {
-            showRecenter = nativeShouldShowRecenterButton();
-        } catch (UnsatisfiedLinkError ignored) {
-        }
-
-        if (showRecenter) {
-            Button recenterButton = makeOverlayButton(R.string.recenter_gyro);
-            recenterButton.setOnClickListener(v -> recenterGyro());
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMarginEnd(dpToPx(8));
-            row.addView(recenterButton, lp);
-        }
-
-        Button shareButton = makeOverlayButton(R.string.share_log);
-        shareButton.setOnClickListener(v -> shareLogFile());
-        shareButton.setOnLongClickListener(v -> {
-            recenterGyro();
-            return true;
-        });
-        row.addView(shareButton);
-
-        PopupWindow popup = new PopupWindow(
-                row,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                false);
+        ImageButton button = makeMenuButton();
+        int size = dpToPx(48);
+        PopupWindow popup = new PopupWindow(button, size, size, false);
         popup.setTouchable(true);
         popup.setOutsideTouchable(false);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setElevation(dpToPx(4));
 
         int margin = dpToPx(16);
-        popup.showAtLocation(decorView, Gravity.TOP | Gravity.END, margin, margin);
-        shareOverlayPopup = popup;
+        int endInset = 0, topInset = 0;
+        WindowInsets insets = decorView.getRootWindowInsets();
+        if (insets != null && insets.getDisplayCutout() != null) {
+            android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            endInset = decorView.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                    ? cutout.getSafeInsetLeft() : cutout.getSafeInsetRight();
+            topInset = cutout.getSafeInsetTop();
+        }
+        popup.showAtLocation(decorView, Gravity.TOP | Gravity.END,
+                margin + endInset, margin + topInset);
+        menuOverlayPopup = popup;
     }
 
     private void recenterGyro() {
@@ -616,8 +584,8 @@ public class MainActivity extends NativeActivity {
         });
     }
 
-    // ---------------------------------------------------------------- game menu (back long-press) and exit
-    /** Called from native code (any thread) when Back is held. */
+    // ---------------------------------------------------------------- game menu and exit
+    /** Called from native code (any thread) when a physical Back button is held. */
     public void showGameMenu() {
         runOnUiThread(this::showGameMenuUi);
     }
@@ -634,7 +602,6 @@ public class MainActivity extends NativeActivity {
                 getString(R.string.share_log),
                 getString(R.string.share_performance_csv),
                 "Touch controls: " + touchMode() + "  (tap to change)",
-                hideOverlayButtons() ? "Show overlay buttons (Share Log / Recenter)" : "Hide overlay buttons (Share Log / Recenter)",
                 getString(R.string.menu_settings),
                 getString(R.string.menu_quit)
         };
@@ -647,9 +614,8 @@ public class MainActivity extends NativeActivity {
                         case 3: shareLogFile(); break;
                         case 4: sharePerformanceCsv(); break;
                         case 5: cycleTouchMode(); break;
-                        case 6: toggleHideOverlay(); break;
-                        case 7: openSettings(); break;
-                        case 8: confirmQuit(); break;
+                        case 6: openSettings(); break;
+                        case 7: confirmQuit(); break;
                         default: break;
                     }
                 })
@@ -664,19 +630,6 @@ public class MainActivity extends NativeActivity {
         getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).edit().putString(LauncherActivity.P_TOUCH, next).apply();
         updateTouchControls();
         Toast.makeText(this, "Touch controls: " + next, Toast.LENGTH_SHORT).show();
-    }
-
-    private void toggleHideOverlay() {
-        boolean hide = !hideOverlayButtons();
-        getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE).edit().putBoolean(LauncherActivity.P_HIDE_OVERLAY, hide).apply();
-        if (hide) {
-            if (shareOverlayPopup != null) {
-                try { shareOverlayPopup.dismiss(); } catch (IllegalArgumentException ignored) { }
-                shareOverlayPopup = null;
-            }
-        } else {
-            showOverlayControls();
-        }
     }
 
     private void confirmQuit() {
