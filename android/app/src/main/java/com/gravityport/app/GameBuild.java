@@ -1,7 +1,6 @@
 package com.gravityport.app;
 
 import android.content.Context;
-import android.content.pm.PackageManager;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -10,7 +9,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Map;
@@ -56,33 +54,28 @@ final class GameBuild {
         }
     }
 
-    private static Path cache(Context c) {
-        return c.getFilesDir().toPath().resolve("game-build");
+    static String[] find(Context c, int fps) {
+        try {
+            GameBuildCache cache = GameBuildCache.open(c);
+            if (!cache.needsGame() && !cache.needsShaders()) {
+                return new String[] {cache.game.toString(), cache.shaders.toString(), Integer.toString(fps)};
+            }
+        } catch (IOException e) {
+            android.util.Log.w("GravityPort", "Could not read game build-cache keys", e);
+        }
+        return null;
     }
 
-    private static Path installed(Context c) {
+    static boolean canReuseLegacy(Context c) {
         try {
-            long stamp = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
-            return cache(c).resolve(stamp + "-dual");
-        } catch (PackageManager.NameNotFoundException e) {
-            throw new IllegalStateException(e);
+            return GameBuildCache.open(c).legacyCandidate() != null;
+        } catch (IOException e) {
+            android.util.Log.w("GravityPort", "Could not check for a previous game build", e);
+            return false;
         }
     }
 
-    private static boolean isReady(Path output) {
-        Path library = output.resolve("game.so");
-        return Files.isRegularFile(library) && !Files.isWritable(library) &&
-                Files.isRegularFile(output.resolve("shaders/manifest.json"));
-    }
-
-    static String[] find(Context c, int fps) {
-        Path output = installed(c);
-        if (!isReady(output)) return null;
-        return new String[] {output.resolve("game.so").toString(), output.resolve("shaders").toString(),
-                Integer.toString(fps)};
-    }
-
-    void cancel() {
+    synchronized void cancel() {
         cancelled = true;
         Process p = child;
         if (p != null) p.destroy();
@@ -96,25 +89,52 @@ final class GameBuild {
         if (cancelled) throw new CancellationException();
     }
 
+    private synchronized void publish(Path source, GameBuildCache cache, boolean game, boolean shaders)
+            throws IOException {
+        checkCancelled();
+        if (game) GameBuildCache.publish(source.resolve("game.so"), cache.game);
+        if (shaders) GameBuildCache.publish(source.resolve("shaders"), cache.shaders);
+    }
+
     // Serializes builds, including when Android recreates the launcher after rotation.
-    void run(Context c, File elf, Consumer<Progress> progress) throws IOException, InterruptedException {
+    void run(Context c, File elf, boolean reuseLegacy, Consumer<Progress> progress)
+            throws IOException, InterruptedException {
         synchronized (GameBuild.class) {
             checkCancelled();
-            if (isReady(installed(c))) return;
-            Files.createDirectories(cache(c));
-            Path staging = Files.createTempDirectory(cache(c), "staging-");
+            GameBuildCache cache = GameBuildCache.open(c);
+            if (reuseLegacy && (cache.needsGame() || cache.needsShaders())) {
+                progress.accept(new Progress(1, 0, 0, "Checking the previous game build"));
+                try {
+                    Path legacy = cache.validatedLegacyCandidate();
+                    if (legacy != null) {
+                        publish(legacy, cache, cache.needsGame(), cache.needsShaders());
+                        android.util.Log.i("GravityPort", "Reused previous game build");
+                    }
+                } catch (IOException e) {
+                    android.util.Log.w("GravityPort", "Could not reuse the previous game build", e);
+                }
+            }
+            checkCancelled();
+            boolean game = cache.needsGame(), shaders = cache.needsShaders();
+            if (!game && !shaders) return;
+            String parts = game && shaders ? "both" : game ? "game" : "shaders";
+            progress.accept(new Progress(1, 0, 0, game && shaders ? "Preparing game code and shaders"
+                    : game ? "Updating the game library; reusing shaders" : "Updating shaders; reusing the game library"));
+            Files.createDirectories(cache.root);
+            Path staging = Files.createTempDirectory(cache.root, "staging-");
             try {
                 Path tools = Files.createDirectory(staging.resolve("tools"));
                 Path work = Files.createDirectory(staging.resolve("work"));
                 Path output = Files.createDirectory(staging.resolve("output"));
                 extract(c, tools);
-                compile(c, elf, tools, work, output, progress);
+                compile(c, elf, tools, work, output, parts, cache.root.resolve("last-build.log"), progress);
                 checkCancelled();
-                progress.accept(new Progress(Progress.STEPS, 0, 0, "Saving the game library and shaders"));
-                if (!isReady(output)) {
-                    throw new IOException("The build did not produce a read-only game module and shader cache.");
+                progress.accept(new Progress(Progress.STEPS, 0, 0, "Saving the updated game files"));
+                Path library = output.resolve("game.so"), translated = output.resolve("shaders");
+                if ((game && !GameBuildCache.validGame(library)) || (shaders && !GameBuildCache.validShaders(translated))) {
+                    throw new IOException("The build did not produce the requested game files.");
                 }
-                Files.move(output, installed(c), StandardCopyOption.ATOMIC_MOVE);
+                publish(output, cache, game, shaders);
             } finally {
                 removeStaging(staging);
             }
@@ -144,13 +164,13 @@ final class GameBuild {
     }
 
     private void compile(Context c, File elf, Path tools, Path work, Path output,
-                         Consumer<Progress> progress) throws IOException, InterruptedException {
+                         String parts, Path buildLog, Consumer<Progress> progress) throws IOException, InterruptedException {
         String nativeDir = c.getApplicationInfo().nativeLibraryDir;
         File python = new File(nativeDir, "libgr_python.so");
         if (!python.canExecute()) throw new IOException("This APK is missing the installed build tools.");
         ProcessBuilder pb = new ProcessBuilder(Arrays.asList(python.getPath(), tools.resolve("build_game_on_device.py").toString(),
                 "--elf", elf.getAbsolutePath(), "--tools", tools.toString(),
-                "--work", work.toString(), "--output", output.toString(), "--native-dir", nativeDir));
+                "--work", work.toString(), "--output", output.toString(), "--native-dir", nativeDir, "--parts", parts));
         pb.directory(work.toFile()).redirectErrorStream(true);
         Map<String, String> env = pb.environment();
         env.put("LD_LIBRARY_PATH", nativeDir);
@@ -164,7 +184,6 @@ final class GameBuild {
         child = p;
         if (cancelled) p.destroy();
         String latest = "Build process did not report an error message.";
-        Path buildLog = cache(c).resolve("last-build.log");
         try (BufferedReader log = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
              java.io.BufferedWriter diagnostics = Files.newBufferedWriter(buildLog)) {
             for (String line; (line = log.readLine()) != null; ) {

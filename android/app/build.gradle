@@ -7,11 +7,18 @@ if (bootstrapTools != null && (project.hasProperty('prebuilt') || project.hasPro
         project.findProperty('build60') == 'true' || (project.findProperty('abis') ?: 'arm64-v8a') != 'arm64-v8a')) {
     throw new GradleException('bootstrapTools requires arm64-v8a and cannot be combined with prebuilt, genDir, or build60')
 }
-if (bootstrapTools != null && ['gr-build.zip', 'elf.sha256'].any { !file("${bootstrapTools}/assets/${it}").isFile() }) {
-    throw new GradleException('bootstrapTools must point to the offline toolchain from stage_bootstrap.py')
+if (bootstrapTools != null && ['gr-build.zip', 'elf.sha256', 'game-build-keys.json'].any { !file("${bootstrapTools}/assets/${it}").isFile() }) {
+    throw new GradleException('Restage the offline kit with stage_bootstrap.py before building the bootstrap')
 }
 if (bootstrapTools != null && !file("${bootstrapTools}/jniLibs/arm64-v8a/libgrimport.so").isFile()) {
     throw new GradleException('Restage bootstrapTools with stage_bootstrap.py to build the key-free importer')
+}
+if (bootstrapTools != null) {
+    def keys = new groovy.json.JsonSlurper().parse(file("${bootstrapTools}/assets/game-build-keys.json"))
+    def hostAbi = file('../../runtime/guest_host_abi.h').text =~ /(?m)^#define GR_GUEST_ABI_VERSION (\d+)u$/
+    if (!hostAbi.find() || keys.schema != 1 || keys.hostAbi != hostAbi.group(1).toInteger()) {
+        throw new GradleException('Restage bootstrapTools for the current guest host ABI and cache schema')
+    }
 }
 
 android {
@@ -25,8 +32,8 @@ android {
         buildConfigField 'boolean', 'GR_BOOTSTRAP', String.valueOf(bootstrapTools != null)
         minSdk 29
         targetSdk 35
-        versionCode (bootstrapTools == null ? 2 : 5)
-        versionName (bootstrapTools == null ? '0.2.0' : '0.3.2')
+        versionCode (bootstrapTools == null ? 2 : 6)
+        versionName (bootstrapTools == null ? '0.2.0' : '0.3.3')
 
         ndk {
             // -Pabis=x86_64 (or arm64-v8a) builds one ABI only (the generated code takes a while per ABI)

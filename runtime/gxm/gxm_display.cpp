@@ -1,5 +1,6 @@
 /* gxm_display.cpp - display queue worker (guest callback), sceDisplay frame buffer/vblank emulation (60 Hz virtual vblank). */
 #include "gxm_internal.h"
+#include <utility>
 
 extern "C" {
 int32_t kthread_create(const char *name, uint32_t entry, int prio, uint32_t stack, uint32_t attr, uint32_t affinity);
@@ -7,7 +8,8 @@ int kthread_start(int32_t uid, uint32_t arglen, uint32_t argp);
 }
 
 namespace {
-struct DQEntry { SyncObj *old = nullptr, *nw = nullptr; uint32_t data = 0; };
+struct DQEntry { SyncObj *old = nullptr, *nw = nullptr; uint32_t data = 0; GpuFrameTimingRef gpu_frame; };
+thread_local GpuFrameTimingRef callback_gpu_frame;
 std::mutex dq_mu; std::condition_variable dq_cv; std::deque<DQEntry> dq;
 std::atomic<bool> s_quit{ false }; bool s_running = false;
 uint32_t cb_bufs[8] = { 0 }; uint32_t cb_next = 0;
@@ -84,7 +86,10 @@ void display_set_framebuf(GuestCtx *c, uint32_t fb_guest, uint32_t sync) {
     if (!fb.base) return;
     uint64_t t0 = rt_time_us();
     s_last_set_vc.store(display_vcount());       /* time of the call, before the (possibly slow) present */
-    vk_present(fb);
+    if (vk_present(fb) && callback_gpu_frame) {
+        vk_gpu_frame_presented(*callback_gpu_frame);
+        callback_gpu_frame.reset();
+    }
     g_present_us += rt_time_us() - t0;
 }
 
@@ -96,10 +101,17 @@ static void display_thread(GuestCtx *c) {
             std::unique_lock<std::mutex> lk(dq_mu);
             { uint64_t i0 = rt_time_us(); dq_cv.wait(lk, [] { return s_quit.load() || !dq.empty(); }); g_idle_us += rt_time_us() - i0; }
             if (s_quit && dq.empty()) break;
-            e = dq.front();
+            e = std::move(dq.front());  /* retain its queue slot until the callback returns */
         }
         if (e.nw) { uint64_t s; { std::lock_guard<std::mutex> lk(e.nw->mu); s = e.nw->gpu_serial; } if (s) { uint64_t g0 = rt_time_us(); vk_wait_serial(s); g_gpuwait_us += rt_time_us() - g0; } }
-        { uint64_t t0 = rt_time_us(); if (G.init.callback) rt_call_guest(c, G.init.callback, 1, e.data); g_cb_us += rt_time_us() - t0; }
+        {
+            uint64_t t0 = rt_time_us();
+            /* Only SetFrameBuf on this callback thread can consume this entry's frame. */
+            callback_gpu_frame = std::move(e.gpu_frame);
+            if (G.init.callback) rt_call_guest(c, G.init.callback, 1, e.data);
+            callback_gpu_frame.reset();
+            g_cb_us += rt_time_us() - t0;
+        }
         if (e.old) { { std::lock_guard<std::mutex> lk(e.old->mu); e.old->released = true; } e.old->cv.notify_all(); }
         { std::lock_guard<std::mutex> lk(dq_mu); dq.pop_front(); }
         dq_cv.notify_all();
@@ -134,7 +146,8 @@ void display_add_entry(SyncObj *old_buf, SyncObj *new_buf, uint32_t data_guest) 
     e.data = buf;
     if (old_buf) { std::lock_guard<std::mutex> l2(old_buf->mu); old_buf->linked = true; }
     if (new_buf) { std::lock_guard<std::mutex> l2(new_buf->mu); new_buf->linked = true; new_buf->released = false; }
-    dq.push_back(e);
+    e.gpu_frame = vk_gpu_frame_boundary();
+    dq.push_back(std::move(e));
     lk.unlock(); dq_cv.notify_all();
 }
 

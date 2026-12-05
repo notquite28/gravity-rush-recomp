@@ -2,6 +2,7 @@ package com.gravityport.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipboardManager;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
@@ -15,6 +16,8 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -33,6 +36,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Locale;
 
@@ -72,6 +76,11 @@ public class LauncherActivity extends Activity {
     private TextView driverStatus;
     private Thread driverWorker;
     private GameBuild gameBuild;
+    private Button releaseLink;
+    // Release check state belongs to the launcher process; all access is on the UI thread.
+    private static BootstrapReleaseCheck.Update availableUpdate;
+    private static boolean checkingRelease;
+    private static WeakReference<LauncherActivity> currentLauncher = new WeakReference<>(null);
 
     @Override
     protected void onCreate(Bundle b) {
@@ -86,18 +95,45 @@ public class LauncherActivity extends Activity {
             keysUri = pkgForm.getParcelable("keys");
             buildPkgImportUi();
             zrifField.setText(pkgForm.getString("zrif"));
-            return;
-        }
-        if (!hasGameData()) {
+        } else if (!hasGameData()) {
             buildImportUi();
-            return;
-        }
-        if (prefs.getBoolean(P_SKIP, false) && !forceSettings) {
+        } else if (prefs.getBoolean(P_SKIP, false) && !forceSettings) {
             writeSettingsFile();
             startGame();
-            return;
+        } else {
+            buildUi();
         }
-        buildUi();
+        if (BuildConfig.GR_BOOTSTRAP) checkForRelease();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (BuildConfig.GR_BOOTSTRAP) {
+            currentLauncher = new WeakReference<>(this);
+            refreshReleaseLink();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (currentLauncher.get() == this) currentLauncher.clear();
+        super.onStop();
+    }
+
+    private static void checkForRelease() {
+        if (availableUpdate != null || checkingRelease) return;
+        checkingRelease = true;
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            BootstrapReleaseCheck.Update update = BootstrapReleaseCheck.check(BuildConfig.VERSION_NAME);
+            main.post(() -> {
+                checkingRelease = false;
+                availableUpdate = update;
+                LauncherActivity launcher = currentLauncher.get();
+                if (launcher != null && !launcher.isFinishing()) launcher.refreshReleaseLink();
+            });
+        }, "gr-release-check").start();
     }
 
     @Override
@@ -125,6 +161,27 @@ public class LauncherActivity extends Activity {
         return t;
     }
 
+    private void addReleaseLink(LinearLayout col) {
+        if (!BuildConfig.GR_BOOTSTRAP) return;
+        releaseLink = new Button(this);
+        releaseLink.setAllCaps(false);
+        releaseLink.setVisibility(View.GONE);
+        col.addView(releaseLink);
+        refreshReleaseLink();
+    }
+
+    private void refreshReleaseLink() {
+        if (releaseLink == null || availableUpdate == null) return;
+        releaseLink.setText("View update " + availableUpdate.version() + " on GitHub");
+        releaseLink.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(availableUpdate.url())));
+            } catch (ActivityNotFoundException ignored) {
+            }
+        });
+        releaseLink.setVisibility(View.VISIBLE);
+    }
+
     private void buildUi() {
         zrifField = null;
         final int fg = Color.WHITE, dim = 0xFFA0AEC0;
@@ -150,6 +207,7 @@ public class LauncherActivity extends Activity {
             startGame();
         });
         col.addView(play, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        addReleaseLink(col);
 
         // --- frame rate
         col.addView(section("Frame rate"));
@@ -701,6 +759,7 @@ public class LauncherActivity extends Activity {
                 : "Install the game from your own PS Vita package and license (zRIF, work.bin, or .rif).", 13, dim);
         sub.setPadding(0, 0, 0, dp(12));
         col.addView(sub);
+        addReleaseLink(col);
 
         Button pick = new Button(this);
         pick.setText("1. Import game (.pkg)");
@@ -1068,6 +1127,7 @@ public class LauncherActivity extends Activity {
     private TextView progressText;
 
     private void buildProgressUi(String title, Runnable stop) {
+        releaseLink = null;
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(0xFF101820);
@@ -1114,7 +1174,18 @@ public class LauncherActivity extends Activity {
         }
         int rate = selectedFrameRate();
         if (BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, rate) == null) {
-            prepareGame();
+            if (gameBuild != null) return;
+            if (GameBuild.canReuseLegacy(this)) {
+                if (play == null || !play.isAttachedToWindow()) buildUi();
+                new AlertDialog.Builder(this).setTitle("Reuse the previous game build?")
+                        .setMessage("Choose Reuse only if the saved build came from the compatible Vita3K-source download version of this app. Older builds did not record their inputs. If you are unsure, rebuild.")
+                        .setPositiveButton("Reuse", (d, w) -> prepareGame(true))
+                        .setNeutralButton("Rebuild", (d, w) -> prepareGame(false))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            } else {
+                prepareGame(false);
+            }
             return;
         }
         Class<?> cls = BuildConfig.GR_BOOTSTRAP || rate == 30 ? Game30Activity.class :
@@ -1155,6 +1226,7 @@ public class LauncherActivity extends Activity {
         pkg.setText("Import PKG + license");
         pkg.setOnClickListener(v -> buildPkgImportUi());
         col.addView(pkg);
+        addReleaseLink(col);
         setContentView(col);
     }
 
@@ -1206,7 +1278,7 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void prepareGame() {
+    private void prepareGame(boolean reuseLegacy) {
         if (gameBuild != null) return;
         GameBuild build = new GameBuild();
         gameBuild = build;
@@ -1218,7 +1290,7 @@ public class LauncherActivity extends Activity {
             String error = null;
             boolean built = false;
             try {
-                build.run(getApplicationContext(), elf, update -> runOnUiThread(() -> {
+                build.run(getApplicationContext(), elf, reuseLegacy, update -> runOnUiThread(() -> {
                     if (gameBuild == build && !build.isCancelled() && !isFinishing() && !isDestroyed()) {
                         showGameBuildProgress(update);
                     }
@@ -1236,11 +1308,11 @@ public class LauncherActivity extends Activity {
                 gameBuild = null;
                 if (isFinishing() || isDestroyed()) return;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (ready) {
+                if (ready && !build.isCancelled()) {
                     startGame();
                 } else {
                     buildUi();
-                    if (failure != null) showMessage("Could not build Gravity Rush", failure);
+                    if (failure != null && !build.isCancelled()) showMessage("Could not build Gravity Rush", failure);
                 }
             });
         }, "gr-game-build").start();

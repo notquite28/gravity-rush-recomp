@@ -6,6 +6,7 @@ Pass --cache to reuse downloaded, checksum-verified Debian packages.
 """
 import argparse
 import hashlib
+import json
 import io
 import re
 import shlex
@@ -18,6 +19,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
+
+from bootstrap_cache_keys import HOST_CONTRACT, RECIPES, cache_keys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -63,9 +66,20 @@ def packages(cache, unpack):
     return roots
 
 
+def dependency_closure(roots, dependencies):
+    names = set(roots)
+    pending = list(names)
+    while pending:
+        new = dependencies[pending.pop()] - names
+        names.update(new)
+        pending.extend(new)
+    return names
+
+
 def native_libs(roots, native, python, patchelf):
     candidates = {p.name: p for root in roots.values() for p in sorted((root / 'lib').glob('lib*.so*')) if p.is_file()}
     installed = {}
+    dependencies = {}
 
     def stage(source, target, soname=None):
         subprocess.run(['cp', '--reflink=auto', source, target], check=True)
@@ -73,12 +87,15 @@ def native_libs(roots, native, python, patchelf):
         args = [patchelf, '--remove-rpath']
         if soname:
             args += ['--set-soname', soname]
+        needed = set()
         for dep in subprocess.check_output([patchelf, '--print-needed', source], text=True).splitlines():
             if dep not in SYSTEM_LIBS:
                 mapped = library(dep)
+                needed.add(mapped)
                 if mapped != dep:
                     args += ['--replace-needed', dep, mapped]
         subprocess.run([*args, target], check=True)
+        return needed
 
     def library(name):
         source = candidates[name].resolve(strict=True)
@@ -90,20 +107,26 @@ def native_libs(roots, native, python, patchelf):
         if mapped in installed.values():
             raise ValueError(f'Native name collision for {name}')
         installed[source] = mapped
-        stage(source, native / mapped, mapped)
+        dependencies[mapped] = stage(source, native / mapped, mapped)
         return mapped
 
     for name, (binary, target) in EXECUTABLES.items():
-        stage(roots[name] / 'bin' / binary, native / target)
-    library('libcapstone.so')
+        dependencies[target] = stage(roots[name] / 'bin' / binary, native / target)
+    capstone = library('libcapstone.so')
+    python_roots = {EXECUTABLES['python'][1]}
     ext_modules = python / 'lib/python3.14/lib-dynload'
     for p in sorted(ext_modules.glob('*.so')):
         if p.name.split('.', 1)[0] in UNUSED_EXTENSIONS:
             p.unlink()
             continue
         # The Python import name must not change. Rewrite only dependency names.
-        stage(p, p.with_suffix('.staged'))
+        python_roots.update(stage(p, p.with_suffix('.staged')))
         p.with_suffix('.staged').replace(p)
+    return {
+        'common': dependency_closure(python_roots, dependencies),
+        'game': dependency_closure((EXECUTABLES['clang'][1], EXECUTABLES['lld'][1], capstone), dependencies),
+        'shaders': dependency_closure((EXECUTABLES['glslang'][1],), dependencies),
+    }
 
 
 def add_sources(tools):
@@ -115,11 +138,13 @@ def add_sources(tools):
         dest.mkdir()
         for source in sorted((ROOT / dirname).glob('*.py')):
             shutil.copyfile(source, dest / source.name)
-    for relative in ('tools/patches60.py', 'meta/timing.md', 'runtime/guest.h', 'runtime/guest_fp.h'):
+    for relative in ('tools/patches60.py', 'meta/timing.md', 'runtime/guest.h', 'runtime/guest_fp.h', HOST_CONTRACT):
         target = tools / relative
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
-    shutil.copyfile(HERE / 'build_game_on_device.py', tools / 'build_game_on_device.py')
+    for recipes in RECIPES.values():
+        for name in recipes:
+            shutil.copyfile(HERE / name, tools / name)
 
 
 def stage_ndk(ndk, tools, manifest):
@@ -224,7 +249,7 @@ def main():
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'test', 'tests', 'site-packages', 'config-*'))
         shutil.copytree(args.capstone_python / 'capstone', tools / 'capstone-python/capstone',
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'lib', 'include'))
-        native_libs(roots, native, python, args.patchelf)
+        native_names = native_libs(roots, native, python, args.patchelf)
         stage_importer(args.ndk, temp, native)
         add_sources(tools)
         stage_ndk(args.ndk, tools, assets / 'bootstrap-ndk.sha256')
@@ -232,6 +257,8 @@ def main():
         shutil.copyfile(HERE / 'bootstrap-termux.lock', assets / 'bootstrap-termux.lock')
         shutil.copyfile(ROOT / 'android/app/src/main/assets/adrenotools-LICENSE.txt', assets / 'adrenotools-LICENSE.txt')
         shutil.copyfile(tools / 'elf.sha256', assets / 'elf.sha256')
+        keys = cache_keys(tools, native, native_names)
+        (assets / 'game-build-keys.json').write_text(json.dumps(keys, sort_keys=True) + '\n', encoding='ascii')
         with zipfile.ZipFile(assets / 'gr-build.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
             for p in sorted(tools.rglob('*')):
                 if p.is_file():

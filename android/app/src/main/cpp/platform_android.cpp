@@ -292,7 +292,7 @@ uint32_t g_vk_buttons = 0;                 /* PLAT_BTN_* from virtual face butto
 bool     g_vk_l2 = false, g_vk_r2 = false; /* virtual L2 / R2 (PS4-remaster triggers) */
 float    g_vstick[4] = {0, 0, 0, 0};       /* virtual left x,y / right x,y in -1..1 */
 bool     g_vstick_on[2] = {false, false};
-std::atomic<uint64_t> g_present_count{0};   /* vkQueuePresentKHR calls (FPS overlay + perf log) */
+std::atomic<uint64_t> g_present_count{0};   /* accepted vkQueuePresentKHR calls (FPS overlay + perf log) */
 
 /* Physical trigger state (key events and/or analog axes). Vita L / R shoulders = Android L1 / R1. */
 bool g_key_l2 = false, g_key_r2 = false, g_axis_l2 = false, g_axis_r2 = false;
@@ -1406,7 +1406,7 @@ static PFN_vkGetDeviceProcAddr g_real_gdpa = nullptr;
 static volatile int g_subopt_count = 0;
 static VKAPI_ATTR VkResult VKAPI_CALL wrap_queue_present(VkQueue q, const VkPresentInfoKHR *pi) {
     VkResult r = g_real_present(q, pi);
-    g_present_count.fetch_add(1, std::memory_order_relaxed);
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) g_present_count.fetch_add(1, std::memory_order_relaxed);
     gr_hint_frame();
     if (r == VK_SUBOPTIMAL_KHR) {
         if (g_subopt_count++ == 0) gr_log(GR_LOG_INFO, "vkQueuePresentKHR: SUBOPTIMAL (display rotation handled by the compositor), suppressed");
@@ -1787,6 +1787,25 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_gravityport_app_MainActivity_nativeGetPresentCount(JNIEnv *env, jobject thiz) {
     (void)env; (void)thiz;
     return static_cast<jlong>(g_present_count.load(std::memory_order_relaxed));
+}
+
+extern "C" uint64_t gxm_gpu_timing_begin();
+extern "C" void gxm_gpu_timing_end(uint64_t generation);
+extern "C" int64_t gxm_gpu_timing_take_ns(uint64_t generation);
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_gravityport_app_MainActivity_nativeBeginGpuTiming(JNIEnv *, jobject) {
+    return static_cast<jlong>(gxm_gpu_timing_begin());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_gravityport_app_MainActivity_nativeEndGpuTiming(JNIEnv *, jobject, jlong generation) {
+    gxm_gpu_timing_end(static_cast<uint64_t>(generation));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_gravityport_app_MainActivity_nativeTakeGpuFrameNsForGeneration(JNIEnv *, jobject, jlong generation) {
+    return gxm_gpu_timing_take_ns(static_cast<uint64_t>(generation));
 }
 
 namespace {

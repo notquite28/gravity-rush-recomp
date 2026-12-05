@@ -2,11 +2,14 @@
 """Verify that a bootstrap APK contains the staged tools and only the native host."""
 import argparse
 from io import BytesIO
+import json
 from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+
+from bootstrap_cache_keys import HOST_CONTRACT, RECIPES, ROOT, validate_cache_keys
 
 HOST_LIBS = {'libgravityport.so', 'libhook_impl.so', 'libmain_hook.so',
              'libfile_redirect_hook.so', 'libgsl_alloc_hook.so'}
@@ -18,6 +21,10 @@ def verify(apk_path, kit, readelf):
     abi = 'lib/arm64-v8a/'
     assets = {'assets/' + p.relative_to(kit / 'assets').as_posix(): p
               for p in (kit / 'assets').rglob('*') if p.is_file()}
+    try:
+        validate_cache_keys(json.loads(assets['assets/game-build-keys.json'].read_text(encoding='ascii')))
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit('Missing or incompatible cache keys. Restage the kit with stage_bootstrap.py.') from exc
     tools = {abi + p.name: p for p in (kit / 'jniLibs/arm64-v8a').glob('*.so')}
     if abi + 'libgrimport.so' not in tools:
         raise SystemExit('Missing clean key-free importer in the staged kit. Run stage_bootstrap.py.')
@@ -37,6 +44,12 @@ def verify(apk_path, kit, readelf):
                 else:
                     raise SystemExit(f'APK file differs from the staged tool kit: {name}')
         with ZipFile(BytesIO(apk.read('assets/gr-build.zip'))) as archive:
+            embedded = set(archive.namelist())
+            sources = {name for recipes in RECIPES.values() for name in recipes}
+            if not sources <= embedded or HOST_CONTRACT.as_posix() not in embedded:
+                raise SystemExit('Missing build recipes or host ABI contract in the tool archive')
+            if archive.read(HOST_CONTRACT.as_posix()) != (ROOT / HOST_CONTRACT).read_bytes():
+                raise SystemExit('Host ABI contract in the tool archive differs from the current source')
             for member in archive.namelist():
                 if PRIVATE_FILE.search(member):
                     raise SystemExit(f'Unexpected private input in the embedded tool archive: {member}')

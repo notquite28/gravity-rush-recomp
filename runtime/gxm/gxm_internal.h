@@ -238,10 +238,17 @@ void  vk_finish();                         /* wait until all submitted GPU work 
 uint64_t vk_last_serial();
 void  vk_wait_serial(uint64_t s);
 bool  vk_serial_done(uint64_t s);
+struct GpuFrameTiming;
+using GpuFrameTimingRef = std::shared_ptr<GpuFrameTiming>;
+GpuFrameTimingRef vk_gpu_frame_boundary();  /* seal the producer's frame before queuing its display callback */
+void vk_gpu_frame_presented(GpuFrameTiming &frame);
+extern "C" uint64_t gxm_gpu_timing_begin();
+extern "C" void gxm_gpu_timing_end(uint64_t generation);
+extern "C" int64_t gxm_gpu_timing_take_ns(uint64_t generation);
 void  vk_invalidate_range(uint32_t addr, uint32_t size);   /* guest memory unmapped/overwritten: drop cached textures */
 /* display */
 struct DisplayFB { uint32_t base = 0, pitch = 0, pixfmt = 0, width = 960, height = 544; };
-void  vk_present(const DisplayFB &fb);     /* blit the render image (or uploaded memory) for fb.base to the swapchain and present */
+bool  vk_present(const DisplayFB &fb);     /* true if the swapchain accepted the present (including SUBOPTIMAL) */
 void  vk_set_notification(uint32_t addr, uint32_t value);
 void  vk_register_visibility(uint32_t buf);
 void gxm_debug_pipeline_stats(uint32_t *total, uint32_t *failed);

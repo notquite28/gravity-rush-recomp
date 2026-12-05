@@ -23,17 +23,23 @@ import java.text.DecimalFormatSymbols;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.LongUnaryOperator;
 
 /** Samples the game process and keeps one CSV in the performance cache directory. */
 final class GamePerformance {
     private static final long SAMPLE_MS = 5_000;
     private static final long MAX_CSV_BYTES = 1024 * 1024;
     private static final String CSV_HEADER = "elapsed_ms,presented_fps,mean_frame_interval_ms,"
-            + "process_cpu_percent_one_core,game_pss_mib,system_available_ram_mib,battery_temp_c,android_thermal_status\n";
+            + "process_cpu_percent_one_core,game_pss_mib,system_available_ram_mib,battery_temp_c,android_thermal_status,"
+            + "system_used_ram_mib,system_total_ram_mib,soc_temp_c,gpu_busy_percent,gpu_clock_mhz,"
+            + "gpu_max_clock_mhz,game_kgsl_kernel_mib,gpu_queue_elapsed_ms_per_frame\n";
+    private static final double MIB = 1024.0 * 1024;
+    private static final double GIB = MIB * 1024;
 
     private final Context context;
     private final Handler main;
     private final LongSupplier presentCount;
+    private final LongUnaryOperator gpuFrameNs;
     private HandlerThread thread;
     private Handler worker;
     private volatile SamplingRun active;
@@ -44,14 +50,15 @@ final class GamePerformance {
     private File csvFile;
     private boolean csvStarted;
 
-    GamePerformance(Context context, Handler main, LongSupplier presentCount) {
+    GamePerformance(Context context, Handler main, LongSupplier presentCount, LongUnaryOperator gpuFrameNs) {
         this.context = context.getApplicationContext();
         this.main = main;
         this.presentCount = presentCount;
+        this.gpuFrameNs = gpuFrameNs;
     }
 
-    void start(Consumer<String> display) {
-        active = new SamplingRun(display);
+    void start(Consumer<String> display, long gpuTimingGeneration) {
+        active = new SamplingRun(display, gpuTimingGeneration);
         worker().post(active);
     }
 
@@ -129,16 +136,19 @@ final class GamePerformance {
 
     private final class SamplingRun implements Runnable {
         private final Consumer<String> display;
+        private final long gpuTimingGeneration;
         private final Debug.MemoryInfo processMemory = new Debug.MemoryInfo();
         private final ActivityManager.MemoryInfo systemMemory = new ActivityManager.MemoryInfo();
         private final IntentFilter batteryFilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        private final DeviceSensors sensors = new DeviceSensors(new File("/sys").toPath(), Process.myPid());
         private final DecimalFormat decimal = new DecimalFormat("0.0", DecimalFormatSymbols.getInstance(Locale.ROOT));
         private long lastMs = -1;
         private long lastPresentCount = -1;
         private long lastCpuMs = -1;
 
-        SamplingRun(Consumer<String> display) {
+        SamplingRun(Consumer<String> display, long gpuTimingGeneration) {
             this.display = display;
+            this.gpuTimingGeneration = gpuTimingGeneration;
         }
 
         @Override
@@ -163,23 +173,46 @@ final class GamePerformance {
             String pss = pssKb > 0 ? decimal.format(pssKb / 1024.0) : "";
             ActivityManager manager = context.getSystemService(ActivityManager.class);
             if (manager != null) manager.getMemoryInfo(systemMemory);
-            String ram = systemMemory.totalMem > 0 ? decimal.format(systemMemory.availMem / (1024.0 * 1024)) : "";
+            long total = systemMemory.totalMem;
+            long available = systemMemory.availMem;
+            boolean hasRam = total > 0 && available >= 0 && available <= total;
+            long used = total - available;
+            String ram = hasRam ? context.getString(R.string.performance_gib_pair,
+                    decimal.format(used / GIB), decimal.format(total / GIB)) : "";
 
             Intent battery = context.registerReceiver(null, batteryFilter);
             int temperature = battery != null && battery.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false)
                     ? battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE) : Integer.MIN_VALUE;
             String temp = temperature != Integer.MIN_VALUE ? decimal.format(temperature / 10.0) : "";
             Thermal thermal = Thermal.read(context.getSystemService(PowerManager.class));
+            double socCelsius = sensors.socCelsius();
+            String soc = Double.isNaN(socCelsius) ? "" : decimal.format(socCelsius);
+            String busy = counter(sensors.gpuBusyPercent());
+            String clock = counter(sensors.gpuClockMhz());
+            String maxClock = counter(sensors.gpuMaxClockMhz());
+            long kgslBytes = sensors.kgslKernelBytes();
+            String kgslMemory = kgslBytes < 0 ? "" : decimal.format(kgslBytes / MIB);
 
             if (active != this) return;
+            long gpuNs = gpuTimingGeneration != 0 ? gpuFrameNs.applyAsLong(gpuTimingGeneration) : -1;
+            if (active != this) return;
+            String gpuFrame = gpuNs < 0 ? "" : decimal.format(gpuNs / 1_000_000.0);
             if (sessionStartMs < 0) sessionStartMs = now;
             appendCsv((now - sessionStartMs) + "," + fps + "," + interval + "," + cpu + "," + pss + ","
-                    + ram + "," + temp + "," + (thermal == null ? "" : thermal.name()) + "\n");
+                    + (hasRam ? decimal.format(available / MIB) : "") + "," + temp + ","
+                    + (thermal == null ? "" : thermal.name()) + ","
+                    + (hasRam ? decimal.format(used / MIB) + "," + decimal.format(total / MIB) : ",") + ","
+                    + soc + "," + busy + "," + clock + "," + maxClock + "," + kgslMemory + "," + gpuFrame + "\n");
             String text = context.getString(R.string.performance_readout,
                     measurement(fps, 0), measurement(interval, R.string.performance_ms),
                     measurement(cpu, R.string.performance_percent), measurement(pss, R.string.performance_mib),
-                    measurement(ram, R.string.performance_mib), measurement(temp, R.string.performance_celsius),
-                    context.getString(thermal == null ? R.string.performance_unavailable : thermal.label));
+                    measurement(ram, 0), measurement(temp, R.string.performance_celsius),
+                    measurement(soc, R.string.performance_celsius),
+                    context.getString(thermal == null ? R.string.performance_unavailable : thermal.label),
+                    measurement(busy, R.string.performance_percent),
+                    clock.isEmpty() || maxClock.isEmpty() ? measurement(clock, R.string.performance_mhz)
+                            : context.getString(R.string.performance_mhz_pair, clock, maxClock),
+                    measurement(kgslMemory, R.string.performance_mib), measurement(gpuFrame, R.string.performance_ms));
             main.post(() -> {
                 if (active != this) return;
                 display.accept(text);
@@ -191,6 +224,10 @@ final class GamePerformance {
     private String measurement(String value, int format) {
         if (value.isEmpty()) return context.getString(R.string.performance_unavailable);
         return format == 0 ? value : context.getString(format, value);
+    }
+
+    private static String counter(long value) {
+        return value < 0 ? "" : Long.toString(value);
     }
 
     private enum Thermal {

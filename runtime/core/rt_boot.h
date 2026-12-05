@@ -2,10 +2,10 @@
 #ifndef RT_BOOT_H
 #define RT_BOOT_H
 #include "../guest.h"
+#include "../guest_host_abi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define GR_GUEST_ABI_VERSION 2u
 
 /* Tables stay loaded for the lifetime of the guest process. */
 typedef struct RtGuestModule {

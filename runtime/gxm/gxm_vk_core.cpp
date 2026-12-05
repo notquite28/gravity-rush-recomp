@@ -1,5 +1,6 @@
 /* gxm_vk_core.cpp - Vulkan instance/device, GPU memory, ring arenas, command slots, submission + completion thread, swapchain/present. */
 #include "gxm_vk_internal.h"
+#include "gxm_gpu_timing.h"
 
 VkS &V = *new VkS();
 float g_wide_aspect = 0.0f;   /* see gxm_vk_internal.h */
@@ -18,6 +19,40 @@ uint8_t *g_gmem = nullptr;
 thread_local int g_cur_slot = -1;
 std::recursive_mutex g_be_mu;
 GxmProf g_prof;
+
+namespace {
+GpuTiming &timing = *new GpuTiming();
+
+bool read_gpu_interval(GpuFrameTiming &frame, uint32_t query) {
+    uint64_t t[2];
+    return vkGetQueryPoolResults(V.dev, V.timing_pool, query, 2, sizeof(t), t, sizeof(t[0]),
+                                 VK_QUERY_RESULT_64_BIT) == VK_SUCCESS
+        && frame.add_interval(t[0], t[1]);
+}
+
+bool collect_gpu_rec(GpuFrameTiming &frame, const SubmitRec &rec) {
+    for (const auto &sub : rec.subs) if (!collect_gpu_rec(frame, sub)) return false;
+    if (rec.slot < 0) return true;
+    if (rec.timing_generation != frame.generation) return false;  // this scene started in another generation
+    const uint32_t first = uint32_t(rec.slot) * 4;
+    return (!rec.timing_upload || read_gpu_interval(frame, first + 2)) && read_gpu_interval(frame, first);
+}
+
+void begin_gpu_interval(VkCommandBuffer cb, uint32_t query) {
+    vkCmdResetQueryPool(cb, V.timing_pool, query, 2);
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, V.timing_pool, query);
+}
+}
+
+GpuFrameTimingRef vk_gpu_frame_boundary() {
+    return V.timing_pool ? timing.boundary(V.timing_mask, V.props.limits.timestampPeriod) : nullptr;
+}
+
+void vk_gpu_frame_presented(GpuFrameTiming &frame) { timing.presented(frame); }
+
+extern "C" uint64_t gxm_gpu_timing_begin() { return timing.begin(); }
+extern "C" void gxm_gpu_timing_end(uint64_t generation) { timing.end(generation); }
+extern "C" int64_t gxm_gpu_timing_take_ns(uint64_t generation) { return timing.take_ns(generation); }
 
 /* ================================================================================================ */
 /* GPU memory sub-allocator                                                                          */
@@ -179,12 +214,17 @@ static void comp_main() {
             if (V.inflight.empty()) { if (V.quit) return; continue; }
             rec = V.inflight.front();
         }
+        bool fence_ok = false;
         for (;;) {
             VkResult r = vkWaitForFences(V.dev, 1, &rec.fence, VK_TRUE, 1000000000ull);
-            if (r == VK_SUCCESS) break;
+            if (r == VK_SUCCESS) { fence_ok = true; break; }
             if (r != VK_TIMEOUT) { GXM_LOGE("vkWaitForFences failed %d", (int)r); break; }
             if (V.quit) return;
         }
+        /* Read these queries after the fence and before done_serial allows slot reuse. */
+        if (rec.timing_frame) timing.complete_submit(*rec.timing_frame, [&](GpuFrameTiming &frame) {
+            return fence_ok && collect_gpu_rec(frame, rec);
+        });
         vkd_complete_rec(rec);
         for (auto &n : rec.notifs) { if (n.addr) { std::atomic_thread_fence(std::memory_order_release); memcpy(g_gmem + n.addr, &n.value, 4); } }
         vkResetFences(V.dev, 1, &rec.fence);
@@ -229,6 +269,7 @@ static uint64_t submit_locked(const VkCommandBuffer *cbs, uint32_t ncb, VkSemaph
         rec.serial = V.next_serial++;
     }
     g_prof.submits++;
+    if (V.timing_pool && (rec.slot >= 0 || !rec.subs.empty())) rec.timing_frame = timing.attach_submit();
     VKCHK(vkQueueSubmit(V.queue, 1, &si, rec.fence));
     for (size_t i = 0; i < pslots.size(); i++) { Slot &ps = V.slots[pslots[i]]; ps.re = pre[i]; ps.serial = rec.serial; ps.pending = false; ps.recording = false; }
     {
@@ -257,7 +298,13 @@ extern void vkd_slot_reset(int slot);   /* gxm_vk_draw.cpp: clears per-slot cach
 
 VkCommandBuffer vkc_ucb() {
     Slot &sl = V.slots[g_cur_slot];
-    if (!sl.ucb_open) { VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; VKCHK(vkBeginCommandBuffer(sl.ucb, &bi)); sl.ucb_open = true; }
+    if (!sl.ucb_open) {
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        VKCHK(vkBeginCommandBuffer(sl.ucb, &bi));
+        sl.ucb_open = true;
+        if (sl.timing_generation) begin_gpu_interval(sl.ucb, uint32_t(g_cur_slot) * 4 + 2);
+    }
     return sl.ucb;
 }
 
@@ -274,6 +321,8 @@ bool vkc_acquire_slot() {
     sl.rb = V.ring_head; sl.re = V.ring_head; sl.desc_sets_used = 0; sl.qused = 0;
     VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VKCHK(vkBeginCommandBuffer(sl.cb, &bi)); sl.ucb_open = false;
+    sl.timing_generation = V.timing_pool ? timing.generation() : 0;
+    if (sl.timing_generation) begin_gpu_interval(sl.cb, uint32_t(s) * 4);
     sl.recording = true; sl.serial = 0;
     g_cur_slot = s;
     return true;
@@ -312,11 +361,19 @@ uint8_t *vkc_ring_alloc(uint64_t bytes, uint64_t align, uint64_t *out_off) {
 uint64_t vkc_submit_slot(std::vector<Notification> &&notifs, std::vector<SyncObj *> &&syncs, bool keep_open_next) {
     (void)keep_open_next;
     Slot &sl = V.slots[g_cur_slot];
+    if (sl.timing_generation) {
+        const uint32_t first = uint32_t(g_cur_slot) * 4;
+        vkCmdWriteTimestamp(sl.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V.timing_pool, first + 1);
+        if (sl.ucb_open) vkCmdWriteTimestamp(sl.ucb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V.timing_pool, first + 3);
+    }
+    const bool timing_upload = sl.ucb_open;
     VKCHK(vkEndCommandBuffer(sl.cb));
     VkCommandBuffer cbs[2] = { sl.ucb, sl.cb }; uint32_t ncb = 1;
     if (sl.ucb_open) { VKCHK(vkEndCommandBuffer(sl.ucb)); ncb = 2; } else cbs[0] = sl.cb;
     sl.ucb_open = false;
     SubmitRec rec; rec.slot = g_cur_slot; rec.notifs = std::move(notifs); rec.syncs = std::move(syncs);
+    rec.timing_generation = sl.timing_generation;
+    rec.timing_upload = timing_upload;
     extern void vkd_prepare_rec(SubmitRec &rec);
     vkd_prepare_rec(rec);
     if (g_batch && keep_open_next && rec.notifs.empty() && rec.syncs.empty()) {   /* mid-scene split: nobody waits for it, goes out with the next submit of the scene */
@@ -377,7 +434,7 @@ static bool create_device() {
     GXM_LOGI("enumerated %u physical devices, first=%p inst=%p", n, n ? (void *)devs[0] : nullptr, (void *)V.inst);
     { PFN_vkGetPhysicalDeviceProperties f2 = (PFN_vkGetPhysicalDeviceProperties)vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceProperties"); GXM_LOGI("pfn volk=%p gipa=%p", (void *)vkGetPhysicalDeviceProperties, (void *)f2); }
     int want = getenv("GXM_GPU") ? atoi(getenv("GXM_GPU")) : -1;
-    int best = -1, best_score = -1; uint32_t best_q = 0;
+    int best = -1, best_score = -1; uint32_t best_q = 0, timestamp_bits = 0;
     for (uint32_t i = 0; i < n; i++) {
         VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(devs[i], &p);
         uint32_t qn = 0; vkGetPhysicalDeviceQueueFamilyProperties(devs[i], &qn, nullptr);
@@ -391,11 +448,15 @@ static bool create_device() {
         if (qf < 0) continue;
         int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 1000 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 500 : 100;
         if (want == (int)i) score = 100000;
-        if (score > best_score) { best_score = score; best = (int)i; best_q = (uint32_t)qf; }
+        if (score > best_score) {
+            best_score = score; best = (int)i; best_q = (uint32_t)qf;
+            timestamp_bits = qs[qf].timestampValidBits;
+        }
     }
     if (best < 0) { GXM_LOGE("no suitable Vulkan device"); return false; }
     V.phys = devs[best]; V.qfam = best_q;
     vkGetPhysicalDeviceProperties(V.phys, &V.props); vkGetPhysicalDeviceMemoryProperties(V.phys, &V.mem); vkGetPhysicalDeviceFeatures(V.phys, &V.feats);
+    V.timing_mask = timestamp_bits == 64 ? UINT64_MAX : (uint64_t{1} << timestamp_bits) - 1;
     GXM_LOGI("using GPU: %s", V.props.deviceName);
     VkPhysicalDeviceFeatures f{};
     f.fillModeNonSolid = V.feats.fillModeNonSolid; f.shaderClipDistance = V.feats.shaderClipDistance; f.samplerAnisotropy = V.feats.samplerAnisotropy;
@@ -515,6 +576,13 @@ static void create_layouts_and_ring() {
         VkQueryPoolCreateInfo qi{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO }; qi.queryType = VK_QUERY_TYPE_OCCLUSION; qi.queryCount = QUERY_MAX;
         VKCHK(vkCreateQueryPool(V.dev, &qi, nullptr, &s.qpool));
     }
+    if (V.timing_mask && V.props.limits.timestampPeriod > 0) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = 4 * NUM_SLOTS;
+        if (vkCreateQueryPool(V.dev, &qi, nullptr, &V.timing_pool) != VK_SUCCESS)
+            V.timing_pool = VK_NULL_HANDLE;
+    }
     /* present command buffers */
     VkCommandPoolCreateInfo cpi{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; cpi.queueFamilyIndex = V.qfam; cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     VKCHK(vkCreateCommandPool(V.dev, &cpi, nullptr, &V.pres_pool));
@@ -604,6 +672,10 @@ void vk_shutdown() {
     { std::lock_guard<std::mutex> lk(V.sub_mu); V.quit = true; }
     V.sub_cv.notify_all(); V.done_cv.notify_all();
     if (V.comp_thread.joinable()) V.comp_thread.join();
+    if (V.timing_pool) {
+        vkDestroyQueryPool(V.dev, V.timing_pool, nullptr);
+        V.timing_pool = VK_NULL_HANDLE;
+    }
     save_pipeline_cache();
     GXM_LOGI("Vulkan backend shut down");
     V.dev = VK_NULL_HANDLE;   /* leak the rest: process exits */
@@ -676,19 +748,19 @@ static bool create_swapchain() {
 
 extern RImg *vkd_find_present_image(const DisplayFB &fb);
 
-void vk_present(const DisplayFB &fb) {
-    if (!V.dev) return;
+bool vk_present(const DisplayFB &fb) {
+    if (!V.dev) return false;
     RImg *src = vkd_find_present_image(fb);   /* takes g_be_mu: must happen before pres_mu (debug dumps take pres_mu while inside a scene) */
     std::lock_guard<std::mutex> pl(V.pres_mu);
-    if (!src) { GXM_LOGW("present: no image for framebuffer 0x%08x", fb.base); return; }
-    if (!V.sc.sc || plat_surface_generation() != V.sc.surf_gen) { if (!create_swapchain()) return; }
+    if (!src) { GXM_LOGW("present: no image for framebuffer 0x%08x", fb.base); return false; }
+    if (!V.sc.sc || plat_surface_generation() != V.sc.surf_gen) { if (!create_swapchain()) return false; }
     for (int attempt = 0; attempt < 2; attempt++) {
         VkSemaphore acq = V.sc.acquire_sem[V.sc.acq_idx]; V.sc.acq_idx = (V.sc.acq_idx + 1) % (uint32_t)V.sc.acquire_sem.size();
         uint32_t idx = 0;
         uint64_t pa0 = rt_time_us();
         VkResult r = vkAcquireNextImageKHR(V.dev, V.sc.sc, 1000000000ull, acq, VK_NULL_HANDLE, &idx); g_prof.acq_us += rt_time_us() - pa0;
-        if (r == VK_ERROR_OUT_OF_DATE_KHR) { if (!create_swapchain()) return; continue; }
-        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { GXM_LOGW("acquire failed %d", (int)r); return; }
+        if (r == VK_ERROR_OUT_OF_DATE_KHR) { if (!create_swapchain()) return false; continue; }
+        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { GXM_LOGW("acquire failed %d", (int)r); return false; }
         int ci = V.pres_cb_next; V.pres_cb_next = (V.pres_cb_next + 1) % 4;
         { uint64_t pw0 = rt_time_us(); if (V.pres_cb_serial[ci]) vk_wait_serial(V.pres_cb_serial[ci]); g_prof.pcbwait_us += rt_time_us() - pw0; }
         VkCommandBuffer cb = V.pres_cb[ci]; vkResetCommandBuffer(cb, 0);
@@ -728,6 +800,7 @@ void vk_present(const DisplayFB &fb) {
             VkSurfaceCapabilitiesKHR caps; if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.phys, V.surf, &caps) == VK_SUCCESS) {
                 VkExtent2D e = caps.currentExtent; if (V.sc.pre_identity && (caps.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR))) std::swap(e.width, e.height);
                 if (e.width != 0xFFFFFFFFu && (e.width != V.sc.ext.width || e.height != V.sc.ext.height)) create_swapchain(); } }
-        return;
+        return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
     }
+    return false;
 }

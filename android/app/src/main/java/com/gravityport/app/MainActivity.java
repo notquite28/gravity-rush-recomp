@@ -85,6 +85,10 @@ public class MainActivity extends NativeActivity {
     private native void nativeRecenterMotion();
     private native boolean nativeShouldShowRecenterButton();
     private native long nativeGetPresentCount();
+    private native long nativeBeginGpuTiming();
+    private native void nativeEndGpuTiming(long generation);
+    private native long nativeTakeGpuFrameNsForGeneration(long generation);
+    private long gpuTimingGeneration;
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
 
@@ -528,7 +532,8 @@ public class MainActivity extends NativeActivity {
 
     private GamePerformance gamePerformance() {
         if (performance == null) {
-            performance = new GamePerformance(this, performanceHandler, this::safePresentCount);
+            performance = new GamePerformance(this, performanceHandler, this::safePresentCount,
+                    this::nativeTakeGpuFrameNsForGeneration);
         }
         return performance;
     }
@@ -556,13 +561,18 @@ public class MainActivity extends NativeActivity {
         performancePopup.setTouchable(false);
         performancePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         performancePopup.showAtLocation(decorView, Gravity.TOP | Gravity.START, dpToPx(16), dpToPx(16));
-        gamePerformance().start(readout::setText);
+        gpuTimingGeneration = beginGpuTiming();
+        gamePerformance().start(readout::setText, gpuTimingGeneration);
     }
 
     private void hidePerformanceOverlay() {
         performanceHandler.removeCallbacks(showPerformancePopup);
         if (performance != null) performance.stop();
         if (performancePopup != null) {
+            if (gpuTimingGeneration != 0) {
+                nativeEndGpuTiming(gpuTimingGeneration);
+                gpuTimingGeneration = 0;
+            }
             try { performancePopup.dismiss(); } catch (IllegalArgumentException ignored) { }
             performancePopup = null;
         }
@@ -573,6 +583,14 @@ public class MainActivity extends NativeActivity {
             return nativeGetPresentCount();
         } catch (UnsatisfiedLinkError e) {
             return -1;
+        }
+    }
+
+    private long beginGpuTiming() {
+        try {
+            return nativeBeginGpuTiming();
+        } catch (UnsatisfiedLinkError ignored) {
+            return 0;  // Private standard prebuilts may lack generation-aware GPU timing.
         }
     }
 

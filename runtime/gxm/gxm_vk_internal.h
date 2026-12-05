@@ -56,6 +56,9 @@ struct SubmitRec {
     std::vector<VisRec> vis; uint32_t vis_buf = 0, vis_stride = 0;
     int vis_slot = -1;
     int present_cb = -1;
+    GpuFrameTimingRef timing_frame;
+    uint64_t timing_generation = 0;
+    bool timing_upload = false;
     std::vector<SubmitRec> subs;       /* scene pieces (mid-scene splits) whose command buffers were batched into this submit: visibility/writeback work of each */
 };
 struct RetireItem { uint64_t serial; VkImage img; VkImageView v0, v1; Alloc mem; VkBuffer buf; VkFramebuffer fb; };
@@ -67,6 +70,7 @@ struct Slot {
     uint64_t rb = 0, re = 0;          /* absolute ring positions [begin,end) used by this slot */
     uint32_t desc_sets_used = 0;
     VkQueryPool qpool = VK_NULL_HANDLE; uint32_t qused = 0;
+    uint64_t timing_generation = 0;
     bool recording = false; bool ucb_open = false;
     bool pending = false;              /* ended but not yet submitted (batched into the next submit of the scene) */
 };
@@ -93,6 +97,8 @@ struct VkS {
     VkImage dummy_img[2] = {0, 0}; VkImageView dummy_view[2] = {0, 0}; Alloc dummy_mem[2]; VkSampler dummy_samp = VK_NULL_HANDLE;
     /* slots */
     Slot slots[NUM_SLOTS]; int next_slot = 0; uint64_t ring_head = 0;
+    VkQueryPool timing_pool = VK_NULL_HANDLE;
+    uint64_t timing_mask = 0;
     /* submissions */
     std::mutex sub_mu; std::condition_variable sub_cv, done_cv;
     std::vector<VkFence> fence_pool; std::deque<SubmitRec> inflight; uint64_t next_serial = 1; std::atomic<uint64_t> done_serial{0};

@@ -11,6 +11,8 @@
 #include <android_native_app_glue.h>
 #include <unistd.h>
 #ifdef GR_ANDROID_BOOTSTRAP
+#include <cerrno>
+#include <cstring>
 #include <dlfcn.h>
 #include <sys/stat.h>
 #endif
@@ -79,9 +81,16 @@ void android_main(struct android_app *app) {
 #ifdef GR_ANDROID_BOOTSTRAP
     int fps;
     const char *guest_path = gr_platform_prepared_guest_path(&fps);
-    if (!guest_path) gr_log(GR_LOG_ERROR, "No usable prepared game spec from the launcher");
-    if (!guest_path || !load_guest_module(guest_path, fps, bc.guest)) {
-        finish_game(1, "Could not load the prepared game. Return to the launcher and use Share log.");
+    if (!guest_path) {
+        gr_log(GR_LOG_ERROR, "No usable prepared game spec from the launcher");
+        finish_game(1, "Prepared game files are missing. Return to the launcher and press Play.");
+    }
+    if (!load_guest_module(guest_path, fps, bc.guest)) {
+        if (unlink(guest_path) == 0 || errno == ENOENT) {
+            finish_game(1, "Could not load the prepared game. Press Play again to rebuild it.");
+        }
+        gr_log(GR_LOG_ERROR, "Could not remove rejected guest library: %s", strerror(errno));
+        finish_game(1, "Could not remove the incompatible game build. Use Share log in the launcher.");
     }
 #else
     const int fps = GR_GAME_BUILD_FPS;
