@@ -89,4 +89,6 @@ else()
 endif()
 
 # ---- game importer (separate small lib for the launcher process) ----
-add_subdirectory(import)
+if(NOT GR_ANDROID_BOOTSTRAP)
+  add_subdirectory(import)
+endif()

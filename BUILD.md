@@ -7,10 +7,10 @@ Use an owned *Gravity Rush* PCSA00011 01.01 dump. The executable is the decrypte
 | Build | Runs on | What is in the output |
 | --- | --- | --- |
 | Standard Android | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, distinct 30 fps and stage-2 60 fps game libraries, translated shaders, and the key-bearing importer. |
-| Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, Python/Capstone, Clang/lld, glslang, build scripts, and the key-bearing importer. The phone generates the game module and shaders from the imported game. |
+| Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, Python/Capstone, Clang/lld, glslang, and build scripts. No key-bearing importer or game-derived output. |
 | Windows | MinGW-w64 with SDL2 and Vulkan | Executable with compiled game code. Launch with the owned app directory and ELF. |
 
-The two APK builds share a Gradle output filename but have different app IDs. Save separate copies and do not mistake one for the other. Neither is meant for public distribution as built. The bootstrap avoids bundling the game executable, generated native game code, translated shaders, and private analysis sidecars; it **does not** remove console key material from the importer.
+The APK builds share a Gradle output filename but have different app IDs. Save separate copies. The standard APK contains private material and must stay private. The key-free bootstrap stays private pending device verification and review of bundled toolchain redistribution terms.
 
 ## Common dependencies
 
@@ -50,9 +50,9 @@ Do not use `android/package_apk.sh` to verify FPS variants. Its fallback can cop
 
 ## Offline Android bootstrap
 
-The APK itself is built on a Linux host. It needs no game dump, analysis sidecars, or generated shaders at packaging time. The phone needs an owned `.pkg` and `work.bin` or the supported equivalent license to import the game. The APK’s importer still requires a locally prepared `android/app/src/main/cpp/import/keys_private.h` on the build host. It does not accept a user-supplied console key file on the phone yet.
+Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The phone imports a ZIP of the owned, already-decrypted PCSA00011 01.01 dump. The bootstrap does not build or package `libgrimport.so` and does not accept PKG or license files.
 
-Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies and private importer header first. From the repository root:
+Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
 
 ```sh
 bindings=$(python -c 'import capstone; from pathlib import Path; print(Path(capstone.__file__).parent.parent)')
@@ -63,7 +63,17 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.gravityport.app.bootstrap/com.gravityport.app.LauncherActivity
 ```
 
-The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. Network access is for staging on the host, not for building on the phone. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. A clean import does not share saves with the standard app. Pick a rate and press Play. The first build at that rate keeps the launcher busy for several minutes; keep it open until the game starts. Completed output lives in app-private `files/game-build/`; `last-build.log` there records build diagnostics. APK updates cause a fresh build. No developer setup or Termux install is needed on the phone.
+Put `eboot.bin.elf`, `Gravite.psarc`, and the original `args.txt` at the ZIP root, not in a containing folder. The launcher checks all three files against the supported dump. `args.txt` controls the game's startup region; without it the game can abort before the title screen. The four optional `sysdata/` PNGs are `icon.png`, `icon_autosave.png`, `icon_empty.png`, and `screenshot_overlay.png`. Do not include other files. After staging the required files in `dump_dir`:
+
+```sh
+(cd "$dump_dir" && zip -0 /absolute/path/to/GravityRush.zip eboot.bin.elf Gravite.psarc args.txt)
+```
+
+Copy the ZIP to the phone and choose **Choose decrypted dump ZIP**. The launcher validates the new ZIP before replacing an incomplete import. If an earlier bootstrap import left out `args.txt`, import the updated ZIP once. Saves stay in place.
+
+The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. Network access is for staging on the host, not for building on the phone. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
+
+The first **Play** builds both rates into one module and translates the shaders once. Keep the launcher open until the game starts. After that, choose **30 fps** or **60 fps** before pressing **Play**; switching does not rebuild anything. Completed output and `last-build.log` live under app-private `files/game-build/`. Updating the APK triggers a fresh build. The phone does not need Termux or internet access.
 
 ## Manual generation and Windows
 
@@ -88,9 +98,10 @@ cmake --build build --target grport
 
 `--app` points to the decrypted app directory containing `Gravite.psarc`. Use `GR_SHADER_DIR` if the default shader directory is unsuitable. The empty function-table stub can compile but cannot run the game.
 
-## Verification and private CI
+## Signing, verification, and CI
 
-- Check the APK signature with `$ANDROID_HOME/build-tools/35.0.0/apksigner verify APK`. For bootstrap packaging, check that there is no `assets/shaders/`, `assets/meta/`, or separate precompiled 60/120 fps game library. The bootstrap `libgravityport.so` should not export a compiled guest table.
+- A local bootstrap `assembleRelease` produces `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Run `python android/tools/verify_bootstrap_apk.py APK "$kit"` to check for unexpected assets, native libraries, and compiled guest symbols. Sign with Android `apksigner` using the existing bootstrap update key. Keep that key out of the source tree.
 - On the device, check `fps=` for the loaded mode, `PERF fps:` for presentation rate, and `Vulkan driver:` for the active driver. `adb logcat -d -s GravityPort` reads recent messages. Test a second Play for bootstrap cache reuse. For Vulkan changes, `runtime/gxm/test/` provides a pixel test; see [AGENTS.md](AGENTS.md).
+- The **Android bootstrap release candidate** workflow builds the non-debuggable bootstrap without downloading game files. It signs with the existing update key (`GR_BOOTSTRAP_SIGNING_KEYSTORE_B64` secret), checks the pinned signer (`GR_BOOTSTRAP_CERT_SHA256` variable), and attaches an Age-encrypted APK and checksum to an unpublished `bootstrap-v*` release. Only builds with the same application ID and signer can update in place. The standard app and locally self-signed builds are separate.
 - `.github/workflows/android.yml` builds the **standard** APK on `android-v*` tags or manual dispatch. It needs `GR_ANDROID_INPUTS_URL` as a private HTTPS input-archive secret and `GR_ANDROID_APK_RECIPIENT` as an `age` public recipient variable. It uploads encrypted `gravity-rush-arm64.apk.age` or encrypted diagnostics, not a release APK. Keep the corresponding Age identity local. Do not configure secrets or dispatch builds on another repository without authorization.
 - Do not commit or attach game packages, extracted dumps, license files, key headers, keystores, generated C and metadata, shader caches, APKs, private build logs, or CI input bundles. Ignore rules are a backstop, not an audit.

@@ -169,6 +169,7 @@ def main():
                     shutil.copyfile(p, licenses / f'{name}-{p.name}')
         shutil.copyfile(HERE / 'bootstrap-termux.lock', assets / 'bootstrap-termux.lock')
         shutil.copyfile(ROOT / 'android/app/src/main/assets/adrenotools-LICENSE.txt', assets / 'adrenotools-LICENSE.txt')
+        shutil.copyfile(tools / 'elf.sha256', assets / 'elf.sha256')
         with zipfile.ZipFile(assets / 'gr-build.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
             for p in sorted(tools.rglob('*')):
                 if p.is_file():

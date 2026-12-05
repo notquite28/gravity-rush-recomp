@@ -25,27 +25,61 @@ final class GameBuild {
     private volatile boolean cancelled;
     private volatile Process child;
 
+    static final class Progress {
+        private static final String PREFIX = "GR_BUILD:\t";
+        static final int STEPS = 8;
+        final int step, done, total;
+        final String detail;
+
+        Progress(int step, int done, int total, String detail) {
+            this.step = step;
+            this.done = done;
+            this.total = total;
+            this.detail = detail;
+        }
+
+        static Progress parse(String line) {
+            if (!line.startsWith(PREFIX)) return null;
+            String[] parts = line.substring(PREFIX.length()).split("\t", 4);
+            if (parts.length != 4 || parts[3].isEmpty()) return null;
+            try {
+                int step = Integer.parseInt(parts[0]);
+                int done = Integer.parseInt(parts[1]);
+                int total = Integer.parseInt(parts[2]);
+                if (step >= 2 && step < STEPS && done >= 0 && done <= total) {
+                    return new Progress(step, done, total, parts[3]);
+                }
+            } catch (NumberFormatException ignored) {
+                // Diagnostics include raw tool output; it is not part of the progress protocol.
+            }
+            return null;
+        }
+    }
+
     private static Path cache(Context c) {
         return c.getFilesDir().toPath().resolve("game-build");
     }
 
-    private static Path installed(Context c, int fps) {
-        if (fps != 30 && fps != 60) throw new IllegalArgumentException("Unsupported build rate: " + fps);
+    private static Path installed(Context c) {
         try {
             long stamp = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
-            return cache(c).resolve(stamp + "-" + fps);
+            return cache(c).resolve(stamp + "-dual");
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    static String[] find(Context c, int fps) {
-        Path output = installed(c, fps);
+    private static boolean isReady(Path output) {
         Path library = output.resolve("game.so");
-        Path shaders = output.resolve("shaders");
-        if (!Files.isRegularFile(library) || Files.isWritable(library) ||
-                !Files.isRegularFile(shaders.resolve("manifest.json"))) return null;
-        return new String[] {library.toString(), shaders.toString(), Integer.toString(fps)};
+        return Files.isRegularFile(library) && !Files.isWritable(library) &&
+                Files.isRegularFile(output.resolve("shaders/manifest.json"));
+    }
+
+    static String[] find(Context c, int fps) {
+        Path output = installed(c);
+        if (!isReady(output)) return null;
+        return new String[] {output.resolve("game.so").toString(), output.resolve("shaders").toString(),
+                Integer.toString(fps)};
     }
 
     void cancel() {
@@ -54,31 +88,33 @@ final class GameBuild {
         if (p != null) p.destroy();
     }
 
+    boolean isCancelled() {
+        return cancelled;
+    }
+
     private void checkCancelled() {
         if (cancelled) throw new CancellationException();
     }
 
     // Serializes builds, including when Android recreates the launcher after rotation.
-    void run(Context c, File elf, int fps, Consumer<String> progress) throws IOException, InterruptedException {
+    void run(Context c, File elf, Consumer<Progress> progress) throws IOException, InterruptedException {
         synchronized (GameBuild.class) {
             checkCancelled();
-            if (find(c, fps) != null) return;
+            if (isReady(installed(c))) return;
             Files.createDirectories(cache(c));
             Path staging = Files.createTempDirectory(cache(c), "staging-");
             try {
                 Path tools = Files.createDirectory(staging.resolve("tools"));
                 Path work = Files.createDirectory(staging.resolve("work"));
                 Path output = Files.createDirectory(staging.resolve("output"));
-                progress.accept("Preparing build tools…");
                 extract(c, tools);
-                compile(c, elf, fps, tools, work, output, progress);
+                compile(c, elf, tools, work, output, progress);
                 checkCancelled();
-                Path library = output.resolve("game.so");
-                if (!Files.isRegularFile(library) || Files.isWritable(library) ||
-                        !Files.isRegularFile(output.resolve("shaders/manifest.json"))) {
+                progress.accept(new Progress(Progress.STEPS, 0, 0, "Saving the game library and shaders"));
+                if (!isReady(output)) {
                     throw new IOException("The build did not produce a read-only game module and shader cache.");
                 }
-                Files.move(output, installed(c, fps), StandardCopyOption.ATOMIC_MOVE);
+                Files.move(output, installed(c), StandardCopyOption.ATOMIC_MOVE);
             } finally {
                 removeStaging(staging);
             }
@@ -107,13 +143,13 @@ final class GameBuild {
         }
     }
 
-    private void compile(Context c, File elf, int fps, Path tools, Path work, Path output,
-                         Consumer<String> progress) throws IOException, InterruptedException {
+    private void compile(Context c, File elf, Path tools, Path work, Path output,
+                         Consumer<Progress> progress) throws IOException, InterruptedException {
         String nativeDir = c.getApplicationInfo().nativeLibraryDir;
         File python = new File(nativeDir, "libgr_python.so");
         if (!python.canExecute()) throw new IOException("This APK is missing the installed build tools.");
         ProcessBuilder pb = new ProcessBuilder(Arrays.asList(python.getPath(), tools.resolve("build_game_on_device.py").toString(),
-                "--elf", elf.getAbsolutePath(), "--fps", Integer.toString(fps), "--tools", tools.toString(),
+                "--elf", elf.getAbsolutePath(), "--tools", tools.toString(),
                 "--work", work.toString(), "--output", output.toString(), "--native-dir", nativeDir));
         pb.directory(work.toFile()).redirectErrorStream(true);
         Map<String, String> env = pb.environment();
@@ -135,7 +171,8 @@ final class GameBuild {
                 diagnostics.write(line);
                 diagnostics.newLine();
                 diagnostics.flush();
-                if (line.startsWith("GR_BUILD: ")) progress.accept(line.substring(10));
+                Progress update = Progress.parse(line);
+                if (update != null) progress.accept(update);
                 else if (!line.trim().isEmpty()) latest = line;
             }
             int status = p.waitFor();

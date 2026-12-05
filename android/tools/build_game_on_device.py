@@ -17,8 +17,8 @@ import sys
 
 
 TARGET = 'aarch64-linux-android29'
-EXPORTS = ('gr_guest_abi_version', 'g_func_table', 'g_func_count',
-           'g_data_patches', 'g_data_patch_count')
+EXPORTS = ('gr_guest_abi_version', 'gr_guest_select_fps', 'g_func_table',
+           'g_func_count', 'g_data_patches', 'g_data_patch_count')
 FUNCTIONS_PER_SHARD = 250
 
 
@@ -26,22 +26,29 @@ class BuildError(Exception):
     pass
 
 
-def progress(message):
-    print(f'GR_BUILD: {message}', flush=True)
+def progress(step, message, done=0, total=0):
+    print(f'GR_BUILD:\t{step}\t{done}\t{total}\t{message}', flush=True)
 
 
 def stop_build(signum, frame):
     raise KeyboardInterrupt
 
 
-def run(stage, command, cwd, env, *, capture=False):
+def run(stage, command, cwd, env, *, capture=False, on_line=None):
     try:
         with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
-                              stdout=subprocess.PIPE if capture else None,
-                              stderr=subprocess.STDOUT if capture else None,
+                              stdout=subprocess.PIPE if capture or on_line else None,
+                              stderr=subprocess.STDOUT if capture or on_line else None,
                               encoding='utf-8', errors='replace') as child:
             try:
-                output, _ = child.communicate()
+                if on_line:
+                    for line in child.stdout:
+                        print(line, end='', flush=True)
+                        on_line(line)
+                    child.wait()
+                    output = None
+                else:
+                    output, _ = child.communicate()
             except BaseException:
                 # Kill tool descendants as well as the direct child on cancellation.
                 try:
@@ -67,35 +74,95 @@ def write_json(path, value):
         json.dump(value, stream, indent=1, sort_keys=True)
 
 
+FUNCTION_BODY = re.compile(r'^void (f_[a-f0-9]{8})\(GuestCtx \*c\) \{', re.MULTILINE)
+
+
+def merge_shard(stock, patched):
+    """Compare whole generated bodies; all guest calls keep their canonical name."""
+    if stock == patched:
+        return stock, 0
+    a = FUNCTION_BODY.split(stock)
+    b = FUNCTION_BODY.split(patched)
+    if len(a) == 1 or a[0] != b[0] or a[1::2] != b[1::2]:
+        raise BuildError('Stock and 60 fps generated function layouts differ')
+    out = [a[0], 'extern int gr_guest_fps;\n\n']
+    changed = 0
+    for i in range(1, len(a), 2):
+        name, old, new = a[i], a[i + 1], b[i + 1]
+        decl = '(GuestCtx *c) {'
+        if old == new:
+            out.extend(('void ', name, decl, old))
+            continue
+        changed += 1
+        out.extend(('static void ', name, '_30', decl, old, '\n',
+                    'static void ', name, '_60', decl, new, '\n',
+                    f'void {name}{decl}\n'
+                    f'    if (gr_guest_fps == 60) {name}_60(c);\n'
+                    f'    else {name}_30(c);\n'
+                    '}\n\n'))
+    return ''.join(out), changed
+
+
+def recompile(step, rate, command, cwd, env):
+    progress(step, f'Finding game functions for {rate} fps')
+
+    def report(line):
+        count = re.match(r'  (\d+)/(\d+)  ', line)
+        if count:
+            index, total = map(int, count.groups())
+            done = index + 1
+            progress(step, f'Translating {rate} fps game functions ({done:,} of {total:,} complete)', done, total)
+
+    run(f'Recompile {rate} fps guest', command, cwd, env, on_line=report)
+
+
 def generate(args, env):
     meta = args.work / 'meta'
     meta.mkdir()
-    gen = args.work / 'gen'
-    command = [sys.executable, '-B', '-u', args.tools / 'recomp/main.py',
-               '--elf', args.elf, '--meta-dir', meta, '--out', gen,
-               '--low-memory', '--per-file', str(FUNCTIONS_PER_SHARD)]
-    if args.fps == 60:
-        # The recipe resolves both input and output paths relative to its own copy.
-        scripts = args.work / 'tools'
-        scripts.mkdir()
-        recipe = shutil.copyfile(args.tools / 'tools/patches60.py', scripts / 'patches60.py')
-        shutil.copyfile(args.tools / 'meta/timing.md', meta / 'timing.md')
-        run('Verify 60 fps patches', [sys.executable, '-B', '-u', recipe,
-                                      '--only-60', '--elf', args.elf], args.work, env)
-        patches = meta / 'patches_60fps.json'
-        doc = read_json(patches)
-        if doc['rejected'] or not any(p['stage'] == 2 for p in doc['patches']):
-            raise BuildError('Verify 60 fps patches: incomplete stage-2 patch set')
-        command.extend(('--patches', patches, '--stage', '2'))
-    run(f'Recompile guest ({args.fps} fps)', command, args.work, env)
+    scripts = args.work / 'tools'
+    scripts.mkdir()
+    recipe = shutil.copyfile(args.tools / 'tools/patches60.py', scripts / 'patches60.py')
+    shutil.copyfile(args.tools / 'meta/timing.md', meta / 'timing.md')
+    progress(2, 'Verifying 60 fps timing patches')
+    run('Verify 60 fps patches', [sys.executable, '-B', '-u', recipe,
+                                  '--only-60', '--elf', args.elf], args.work, env)
+    patches = meta / 'patches_60fps.json'
+    doc = read_json(patches)
+    if doc['rejected'] or not any(p['stage'] == 2 for p in doc['patches']):
+        raise BuildError('Verify 60 fps patches: incomplete stage-2 patch set')
 
-    stats = read_json(gen / 'recomp_stats.json')['stats']
+    command = [sys.executable, '-B', '-u', args.tools / 'recomp/main.py',
+               '--elf', args.elf, '--meta-dir', meta, '--low-memory',
+               '--per-file', str(FUNCTIONS_PER_SHARD)]
+    gen = args.work / 'gen'
+    patched = args.work / 'gen60'
+    recompile(3, 30, command + ['--out', gen], args.work, env)
+    recompile(4, 60, command + ['--out', patched, '--patches', patches, '--stage', '2'], args.work, env)
+    progress(5, 'Combining shared 30 and 60 fps code')
     shards = sorted(gen.glob('gen_*.c'))
+    stats = read_json(gen / 'recomp_stats.json')['stats']
     if not stats['functions'] or not shards or len(shards) != stats['files']:
         raise BuildError('Recompile guest: no functions or incomplete C shards')
+    if ([p.name for p in shards] != sorted(p.name for p in patched.glob('gen_*.c')) or
+            any((gen / name).read_bytes() != (patched / name).read_bytes()
+                for name in ('gen.h', 'funcs.h', 'func_table.c', 'imports.h'))):
+        raise BuildError('Stock and 60 fps guest tables or headers differ')
+    changed = 0
+    for shard in shards:
+        merged, count = merge_shard(shard.read_text(encoding='utf-8'),
+                                    (patched / shard.name).read_text(encoding='utf-8'))
+        if count:
+            shard.write_text(merged, encoding='utf-8')
+            changed += count
+    if not changed:
+        raise BuildError('No mode-dependent guest functions were generated')
+    print(f'Shared guest: {stats["functions"] - changed} common, {changed} mode-dependent functions', flush=True)
+    shutil.move(patched / 'data_patches.c', gen / 'data_patches.c')
+    shutil.rmtree(patched)
     abi = gen / 'guest_abi.c'
-    abi.write_text('#include <stdint.h>\nconst uint32_t gr_guest_abi_version = 1;\n',
-                   encoding='utf-8')
+    abi.write_text('#include <stdint.h>\nconst uint32_t gr_guest_abi_version = 2;\n'
+                   'int gr_guest_fps = 30;\n'
+                   'void gr_guest_select_fps(int fps) { gr_guest_fps = fps; }\n', encoding='utf-8')
     return shards + [gen / 'func_table.c', gen / 'data_patches.c', abi]
 
 
@@ -107,12 +174,14 @@ def compile_game(args, env, sources):
                '-resource-dir', resource, '-std=gnu11', '-O1', '-g0', '-w', '-fPIC', '-fwrapv',
                '-fno-strict-aliasing', '-DGUEST_HAVE_FP=1', '-I', args.tools / 'runtime']
     objects = []
+    total = len(sources)
+    progress(6, f'Compiling native game code (0 of {total} files complete)', 0, total)
     for i, source in enumerate(sources, 1):
-        progress(f'Compiling game code ({i}/{len(sources)})')
         # Relative object names keep the linker response file independent of path quoting.
         obj = source.stem + '.o'
         run(f'Compile {source.name}', command + ['-c', source, '-o', obj], args.work, env)
         objects.append(obj)
+        progress(6, f'Compiling native game code ({i} of {total} files complete)', i, total)
     return objects
 
 
@@ -143,6 +212,7 @@ def build_shaders(args, env):
     source = args.tools / 'shadertool'
     work = args.work / 'shaders'
     work.mkdir()
+    progress(7, 'Finding game shaders')
     run('Extract shaders', [sys.executable, '-B', '-u', source / 'scan.py', args.elf], work, env)
     corpus = work / 'corpus'
     index = read_json(corpus / 'index.json')
@@ -161,7 +231,9 @@ def build_shaders(args, env):
     out.mkdir()
     glsl = work / 'shader.glsl'
     records = []
-    for rec in index:
+    total = len(index)
+    progress(7, f'Translating and validating shaders (0 of {total} complete)', 0, total)
+    for i, rec in enumerate(index, 1):
         h = rec['hash']
         binary = (corpus / (h + '.gxp')).read_bytes()
         try:
@@ -186,6 +258,8 @@ def build_shaders(args, env):
         except Exception as exc:
             raise BuildError(f'Translate shader {h}: {exc}') from exc
         records.append(dict(rec, ok=True, stage=stage, spirv_size=len(spirv)))
+        if i % 8 == 0 or i == total:
+            progress(7, f'Translating and validating shaders ({i} of {total} complete)', i, total)
     write_json(out / 'manifest.json', dict(format_version=1, count=len(index),
                                           translated=len(records), shaders=records))
     return out
@@ -200,7 +274,6 @@ def absolute_path(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--fps', type=int, choices=(30, 60), required=True)
     for name in ('elf', 'work', 'output', 'tools', 'native-dir'):
         parser.add_argument('--' + name, type=absolute_path, required=True)
     args = parser.parse_args()
@@ -235,15 +308,13 @@ def main():
         sys.dont_write_bytecode = True
 
         stage = 'Prepare game code'
-        progress('Preparing game code')
         sources = generate(args, env)
         stage = 'Compile game code'
         objects = compile_game(args, env, sources)
         stage = 'Link game code'
-        progress('Linking game code')
+        progress(6, 'Linking the native game library')
         game = link_game(args, env, objects)
         stage = 'Translate shaders'
-        progress('Translating shaders')
         shaders = build_shaders(args, env)
         stage = 'Stage game outputs'
         shutil.move(shaders, args.output / 'shaders')
@@ -254,7 +325,7 @@ def main():
     except (BuildError, OSError, ValueError, KeyError, ImportError) as exc:
         print(f'{stage}: {exc}', file=sys.stderr, flush=True)
         return 1
-    progress('Build complete')
+    print('GR_BUILD: Build complete', flush=True)
     return 0
 
 

@@ -1,0 +1,87 @@
+name: Android bootstrap release candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-bootstrap-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'notquite28/GRportStaticRecomp-Android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install build tools and stage the offline kit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age ninja-build patchelf
+          python -m pip install capstone==5.0.9
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.0.12077973' 'cmake;3.31.6'
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/zeux/volk.git third_party/volk
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/KhronosGroup/Vulkan-Headers.git third_party/Vulkan-Headers
+          pwsh -NoProfile -File tools/fetch_aac.ps1
+          bindings=$(python -c 'import capstone; from pathlib import Path; print(Path(capstone.__file__).parent.parent)')
+          python android/tools/stage_bootstrap.py --ndk "$ANDROID_HOME/ndk/27.0.12077973" \
+            --capstone-python "$bindings" --out "$RUNNER_TEMP/gr-kit" --cache "$RUNNER_TEMP/gr-package-cache"
+      - name: Build and audit the unsigned ARM64 release APK
+        run: |
+          (cd android && bash ./gradlew --no-daemon assembleRelease -PbootstrapTools="$RUNNER_TEMP/gr-kit")
+          python android/tools/verify_bootstrap_apk.py android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/gr-kit"
+      - name: Sign and verify the APK with the existing update key
+        env:
+          KEYSTORE_B64: ${{ secrets.GR_BOOTSTRAP_SIGNING_KEYSTORE_B64 }}
+          EXPECTED_CERT: ${{ vars.GR_BOOTSTRAP_CERT_SHA256 }}
+        run: |
+          umask 077
+          [[ -n "$KEYSTORE_B64" && "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
+          key=$(mktemp "$RUNNER_TEMP/gr-signing.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk="$RUNNER_TEMP/gravity-rush-bootstrap-arm64.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$apk" \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk
+          cert=$("$tools/apksigner" verify --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest/{print $2}')
+          [[ "$cert" == "$EXPECTED_CERT" ]] || { echo '::error::APK signing certificate does not match existing installs'; exit 1; }
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          badging=$("$tools/aapt" dump badging "$apk")
+          [[ "$badging" == "package: name='com.gravityport.app.bootstrap' versionCode="* ]]
+          [[ "$badging" != *application-debuggable* ]]
+          version=$(awk -F"'" '/^package: / {print $6}' <<< "$badging")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'RELEASE_TAG=bootstrap-v%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Encrypt the signed APK for the owner
+        env:
+          APK_RECIPIENT: ${{ vars.GR_ANDROID_APK_RECIPIENT }}
+        run: |
+          [[ "$APK_RECIPIENT" == age1* ]]
+          cd "$RUNNER_TEMP"
+          age -r "$APK_RECIPIENT" -o gravity-rush-bootstrap-arm64.apk.age gravity-rush-bootstrap-arm64.apk
+          sha256sum gravity-rush-bootstrap-arm64.apk.age > gravity-rush-bootstrap-arm64.apk.age.sha256
+      - name: Attach the signed APK to an unpublished draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Gravity Rush Android bootstrap ${RELEASE_TAG#bootstrap-v}" \
+            --notes 'Private test build. Import a decrypted PCSA00011 01.01 ZIP as described in BUILD.md. Not for public redistribution.' \
+            "$RUNNER_TEMP/gravity-rush-bootstrap-arm64.apk.age" "$RUNNER_TEMP/gravity-rush-bootstrap-arm64.apk.age.sha256"

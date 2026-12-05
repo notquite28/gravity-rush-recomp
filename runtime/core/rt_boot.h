@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define GR_GUEST_ABI_VERSION 1u
+#define GR_GUEST_ABI_VERSION 2u
 
 /* Tables stay loaded for the lifetime of the guest process. */
 typedef struct RtGuestModule {

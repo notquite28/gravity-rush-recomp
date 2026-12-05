@@ -23,7 +23,7 @@ static const T *guest_symbol(void *module, const char *name) {
     return symbol;
 }
 
-static bool load_guest_module(const char *path, RtGuestModule &guest) {
+static bool load_guest_module(const char *path, int fps, RtGuestModule &guest) {
     struct stat st;
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH))) {
         gr_log(GR_LOG_ERROR, "Prepared guest library must be a read-only regular file: %s", path);
@@ -40,9 +40,12 @@ static bool load_guest_module(const char *path, RtGuestModule &guest) {
         const auto *function_count = guest_symbol<uint32_t>(module, "g_func_count");
         const auto *patches = guest_symbol<GuestDataPatch>(module, "g_data_patches");
         const auto *patch_count = guest_symbol<uint32_t>(module, "g_data_patch_count");
-        if (functions && function_count && patches && patch_count) {
+        auto select_fps = reinterpret_cast<void (*)(int)>(dlsym(module, "gr_guest_select_fps"));
+        if (!select_fps) gr_log(GR_LOG_ERROR, "Prepared guest library is missing gr_guest_select_fps");
+        if (functions && function_count && patches && patch_count && select_fps) {
             if (*function_count) {
-                guest = { functions, *function_count, patches, *patch_count };
+                select_fps(fps);
+                guest = { functions, *function_count, patches, fps == 60 ? *patch_count : 0u };
                 return true;   // The guest tables and function pointers remain valid until _exit.
             }
             gr_log(GR_LOG_ERROR, "Prepared guest library has an empty function table");
@@ -77,7 +80,7 @@ void android_main(struct android_app *app) {
     int fps;
     const char *guest_path = gr_platform_prepared_guest_path(&fps);
     if (!guest_path) gr_log(GR_LOG_ERROR, "No usable prepared game spec from the launcher");
-    if (!guest_path || !load_guest_module(guest_path, bc.guest)) {
+    if (!guest_path || !load_guest_module(guest_path, fps, bc.guest)) {
         finish_game(1, "Could not load the prepared game. Return to the launcher and use Share log.");
     }
 #else
@@ -95,7 +98,7 @@ void android_main(struct android_app *app) {
            fps);
 
     if (!gr_platform_has_game_data()) {
-        gr_platform_toast("Gravity Rush: game not imported yet - open the launcher and import the .pkg");
+        gr_platform_toast("Gravity Rush: import game data from the launcher first");
         gr_log(GR_LOG_ERROR, "no game data; waiting (copy the files, then relaunch)");
         while (!plat_should_quit()) { plat_pump_events(); usleep(50000); }
         gr_platform_shutdown();

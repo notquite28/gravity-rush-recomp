@@ -7,8 +7,8 @@ if (bootstrapTools != null && (project.hasProperty('prebuilt') || project.hasPro
         project.findProperty('build60') == 'true' || (project.findProperty('abis') ?: 'arm64-v8a') != 'arm64-v8a')) {
     throw new GradleException('bootstrapTools requires arm64-v8a and cannot be combined with prebuilt, genDir, or build60')
 }
-if (bootstrapTools != null && !file("${bootstrapTools}/assets/gr-build.zip").isFile()) {
-    throw new GradleException('bootstrapTools must point to the staged offline toolchain')
+if (bootstrapTools != null && ['gr-build.zip', 'elf.sha256'].any { !file("${bootstrapTools}/assets/${it}").isFile() }) {
+    throw new GradleException('bootstrapTools must point to the offline toolchain from stage_bootstrap.py')
 }
 
 android {
@@ -22,8 +22,8 @@ android {
         buildConfigField 'boolean', 'GR_BOOTSTRAP', String.valueOf(bootstrapTools != null)
         minSdk 29
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode (bootstrapTools == null ? 2 : 3)
+        versionName (bootstrapTools == null ? '0.2.0' : '0.3.0')
 
         ndk {
             // -Pabis=x86_64 (or arm64-v8a) builds one ABI only (the generated code takes a while per ABI)
@@ -49,8 +49,8 @@ android {
             jniDebuggable true
         }
         release {
-            // optimised, non-debuggable, signed with the debug key so it installs over earlier debug APKs (keeps game data)
-            signingConfig signingConfigs.debug
+            // The bootstrap release is signed outside Gradle with the existing update key.
+            if (bootstrapTools == null) signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

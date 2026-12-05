@@ -66,6 +66,7 @@ public class LauncherActivity extends Activity {
 
     private SharedPreferences prefs;
     private static final int REQ_DRIVER_ZIP = 76;
+    private static final int REQ_DECRYPTED_ZIP = 77;
     private static final String SYSTEM_DRIVER = "System driver";
     private Button play, chooseDriver, importDriver, fetchDriver;
     private TextView driverStatus;
@@ -78,7 +79,7 @@ public class LauncherActivity extends Activity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean forceSettings = getIntent() != null && getIntent().getBooleanExtra(EXTRA_SHOW_SETTINGS, false);
         filesDir = getExternalFilesDir(null) != null ? getExternalFilesDir(null).getAbsolutePath() : getFilesDir().getAbsolutePath();
-        if (!GameImporter.isComplete(filesDir)) {
+        if (!hasGameData()) {
             buildImportUi();
             return;
         }
@@ -272,21 +273,35 @@ public class LauncherActivity extends Activity {
         col.addView(toggle("Skip this screen next time (hold Back in the game, then Settings, to come back)", P_SKIP, false));
 
         col.addView(section("Game data"));
-        col.addView(label("Gravity Rush (PCSA00011) is installed in the app's storage. The .pkg file is no longer needed and can be deleted.", 13, dim));
-        Button reimport = new Button(this);
-        reimport.setText("Re-import from .pkg");
-        reimport.setAllCaps(false);
-        reimport.setOnClickListener(v -> buildImportUi());
-        col.addView(reimport);
+        if (BuildConfig.GR_BOOTSTRAP) {
+            col.addView(label("The decrypted game is installed. The source ZIP is no longer needed.", 13, dim));
+        } else {
+            col.addView(label("Gravity Rush (PCSA00011) is installed in the app's storage. The .pkg file is no longer needed and can be deleted.", 13, dim));
+            Button reimport = new Button(this);
+            reimport.setText("Re-import from .pkg");
+            reimport.setAllCaps(false);
+            reimport.setOnClickListener(v -> buildImportUi());
+            col.addView(reimport);
+        }
         Button del = new Button(this);
         del.setText("Delete game data (keeps saves)");
         del.setAllCaps(false);
         del.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Delete game data?")
-                .setMessage("Removes the imported game files. Your save data stays. You will need the .pkg and license again to play.")
+                .setMessage(BuildConfig.GR_BOOTSTRAP
+                        ? "Removes the imported dump. Your saves and compiled game cache stay."
+                        : "Removes the imported game files. Your save data stays. You will need the .pkg and license again to play.")
                 .setPositiveButton("Delete", (d, w) -> new Thread(() -> {
-                    GameImporter.deleteGame(filesDir);
-                    runOnUiThread(this::buildImportUi);
+                    try {
+                        if (BuildConfig.GR_BOOTSTRAP) {
+                            DecryptedDump.remove(new File(filesDir, DecryptedDump.DIRECTORY).toPath());
+                        } else {
+                            GameImporter.deleteGame(filesDir);
+                        }
+                        runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) buildImportUi(); });
+                    } catch (IOException e) {
+                        runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) showMessage("Could not delete game data", e.getMessage()); });
+                    }
                 }).start())
                 .setNegativeButton("Cancel", null).show());
         col.addView(del);
@@ -575,6 +590,7 @@ public class LauncherActivity extends Activity {
             driverWorker.interrupt();
         }
         if (gameBuild != null) gameBuild.cancel();
+        if (BuildConfig.GR_BOOTSTRAP) cancelFlag = true;
         super.onDestroy();
     }
 
@@ -619,6 +635,10 @@ public class LauncherActivity extends Activity {
 
     private void buildImportUi() {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (BuildConfig.GR_BOOTSTRAP) {
+            buildDumpImportUi();
+            return;
+        }
         final int fg = Color.WHITE, dim = 0xFFA0AEC0;
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF101820);
@@ -719,6 +739,10 @@ public class LauncherActivity extends Activity {
             return;
         }
         Uri u = data.getData();
+        if (req == REQ_DECRYPTED_ZIP && BuildConfig.GR_BOOTSTRAP) {
+            importDump(u);
+            return;
+        }
         if (req == REQ_DRIVER_ZIP) {
             installDriver(u);
             return;
@@ -933,9 +957,13 @@ public class LauncherActivity extends Activity {
     }
 
     private void startGame() {
+        if (BuildConfig.GR_BOOTSTRAP && !hasGameData()) {
+            buildImportUi();
+            return;
+        }
         int rate = selectedFrameRate();
         if (BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, rate) == null) {
-            prepareGame(rate);
+            prepareGame();
             return;
         }
         Class<?> cls = BuildConfig.GR_BOOTSTRAP || rate == 30 ? Game30Activity.class :
@@ -953,20 +981,90 @@ public class LauncherActivity extends Activity {
         finish();
     }
 
-    private void prepareGame(int rate) {
+    private boolean hasGameData() {
+        return BuildConfig.GR_BOOTSTRAP
+                ? DecryptedDump.isInstalled(new File(filesDir).toPath()) : GameImporter.isComplete(filesDir);
+    }
+
+    private void buildDumpImportUi() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackgroundColor(0xFF101820);
+        col.setPadding(dp(24), dp(24), dp(24), dp(24));
+        col.addView(label("Gravity Rush", 28, Color.WHITE));
+        col.addView(label("Import a ZIP of your own decrypted PCSA00011 01.01 dump. Put eboot.bin.elf, Gravite.psarc, and the original args.txt at the ZIP root. No PKG, license, or console keys are used.", 15, Color.WHITE));
+        Button pick = new Button(this);
+        pick.setAllCaps(false);
+        pick.setText("Choose decrypted dump ZIP");
+        pick.setOnClickListener(v -> openPicker(REQ_DECRYPTED_ZIP));
+        col.addView(pick);
+        setContentView(col);
+    }
+
+    private void importDump(Uri uri) {
+        if (importing) return;
+        importing = true;
+        cancelFlag = false;
+        buildProgressUi("Importing decrypted dump", () -> cancelFlag = true);
+        progressBar.setIndeterminate(true);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            String error = null;
+            boolean installed = false;
+            try (java.io.InputStream hash = getAssets().open("elf.sha256");
+                 java.io.InputStream dump = getContentResolver().openInputStream(uri)) {
+                if (dump == null) throw new IOException("The file provider could not open the dump.");
+                byte[] bytes = new byte[65];
+                new java.io.DataInputStream(hash).readFully(bytes);
+                String expected = new String(bytes, java.nio.charset.StandardCharsets.US_ASCII).trim();
+                DecryptedDump.install(dump, new File(filesDir).toPath(), expected, () -> cancelFlag,
+                        message -> runOnUiThread(() -> {
+                            if (!cancelFlag && !isDestroyed() && !isFinishing()) progressText.setText(message);
+                        }));
+                installed = true;
+            } catch (java.util.concurrent.CancellationException ignored) {
+            } catch (IOException | IllegalArgumentException | SecurityException e) {
+                error = e.getMessage();
+                if (error == null) error = e.getClass().getSimpleName();
+            }
+            String failure = error;
+            boolean ready = installed;
+            runOnUiThread(() -> {
+                importing = false;
+                if (isFinishing() || isDestroyed()) return;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (ready) buildUi();
+                else buildImportUi();
+                if (failure != null) showMessage("Could not import dump", failure);
+            });
+        }, "gr-dump-import").start();
+    }
+
+    private void showGameBuildProgress(GameBuild.Progress update) {
+        progressText.setText("Step " + update.step + " of " + GameBuild.Progress.STEPS + "\n" + update.detail);
+        progressBar.setIndeterminate(update.total == 0);
+        if (update.total != 0) {
+            progressBar.setMax(update.total);
+            progressBar.setProgress(update.done);
+        }
+    }
+
+    private void prepareGame() {
         if (gameBuild != null) return;
         GameBuild build = new GameBuild();
         gameBuild = build;
-        buildProgressUi("Building Gravity Rush on this device", build::cancel);
-        progressBar.setIndeterminate(true);
+        buildProgressUi("Preparing Gravity Rush", build::cancel);
+        showGameBuildProgress(new GameBuild.Progress(1, 0, 0, "Unpacking offline build tools"));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        File elf = new File(filesDir, "eboot.bin.elf");
+        File elf = new File(new File(filesDir, DecryptedDump.DIRECTORY), DecryptedDump.ELF);
         new Thread(() -> {
             String error = null;
             boolean built = false;
             try {
-                build.run(getApplicationContext(), elf, rate, message -> runOnUiThread(() -> {
-                    if (gameBuild == build && !isFinishing() && !isDestroyed()) progressText.setText(message);
+                build.run(getApplicationContext(), elf, update -> runOnUiThread(() -> {
+                    if (gameBuild == build && !build.isCancelled() && !isFinishing() && !isDestroyed()) {
+                        showGameBuildProgress(update);
+                    }
                 }));
                 built = true;
             } catch (java.util.concurrent.CancellationException e) {

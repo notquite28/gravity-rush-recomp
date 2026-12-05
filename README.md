@@ -38,10 +38,21 @@ with improvements the Vita couldn't do.
 | Graphics | Vita GPU | **Vulkan** (tested on Adreno 830 / Samsung Galaxy S25+, and NVIDIA on PC) |
 | Saves | Vita memory card | In-app save slots, **import/export** saves, import from a real Vita or Vita3K |
 
+## What's different from upstream?
+
+[The original port](https://github.com/h5nlol/GRportStaticRecomp) already provided the static recompiler, Vulkan renderer, shader translator, Android PKG importer, Windows host, and experimental 60/120 fps patches. This fork adds:
+
+- **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
+- **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
+- **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
+- **Offline, key-free Android bootstrap.** Import an owned, already-decrypted dump and build game code and shaders on the phone. The APK includes neither the key-bearing importer nor precompiled game output. The preparation screen shows the current step plus completed function, source-file, and shader counts as those totals become available.
+- **Self-contained game-code discovery.** The bootstrap resolves bounded jump tables from the ELF, caps the instruction decoder cache, and finds shader data without needing Ghidra sidecars or an extracted asset archive during the build.
+- **Private Android build and verification.** ARM64 CI verifies that the standard APK includes real, distinct frame-rate builds, then encrypts the APK and any diagnostics before uploading them as artifacts. The fork also adds reproducible build instructions and device test notes in [BUILD.md](BUILD.md) and [PROGRESS.md](PROGRESS.md).
+
 ## Status
 
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. The Retroid Pocket 6 passed the opening cutscene at 60 fps after the timing fix; heavier scenes still drop below 60 fps.
-- The separate ARM64 bootstrap builds game code and shaders offline on the phone. A Retroid built, launched, and reused a cached 30 fps build. Fresh PKG import and a complete phone-side 60 fps build have not been retested in this variant.
+- The separate ARM64 bootstrap imports a decrypted dump and builds both rates offline. After the initial build, select 30 or 60 fps before Play; both use the same cached module and shaders. See [PROGRESS.md](PROGRESS.md) for device test coverage.
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
@@ -50,7 +61,7 @@ See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding w
 
 Use your own legally obtained copy of *Gravity Rush*, PCSA00011 version 01.01. This repository does not ship the game dump, license, private key header, recompiled game code, or translated game shaders.
 
-The standard Android APK includes game-derived code and shaders. The bootstrap APK generates those locally, but its current importer still compiles in console key material supplied at build time. Keep both APKs private. [BUILD.md](BUILD.md) lists the inputs and output boundaries for each build.
+The standard Android APK includes game-derived code, shaders, and its key-bearing PKG importer. The key-free bootstrap uses a decrypted ZIP and includes neither that importer nor game-derived output. [BUILD.md](BUILD.md) lists the inputs and output boundaries. GitHub Actions builds signed bootstrap release candidates without game inputs and keeps the binaries encrypted while toolchain redistribution is under review.
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
@@ -87,7 +98,7 @@ See [BUILD.md](BUILD.md) for the Windows build, the standard Android APK, the of
 
 ## Credits
 
-This repository is based on [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp), originally developed by h5nlol and upstream contributors. The upstream project built the static recompiler, native Vita API runtime, shader translator, and Android importer. This derivative adds the dual-rate Android build, the Vulkan driver picker, the opening-cutscene and viewport fixes, and the on-device build path. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency credits and licensing.
+This repository is based on [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp), originally developed by h5nlol and upstream contributors. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency credits and licensing.
 
 ## Repository layout
 

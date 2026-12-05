@@ -695,12 +695,20 @@ void gr_platform_init(struct android_app *app, int sensor_looper_id) {
      *   <files>/meta/functions.json  optional, names for crash reports
      *   <files>/save, <files>/ux0    savedata0: / ux0: (writable)             */
     snprintf(g_data_root, sizeof(g_data_root), "%s", g_ext_files_dir);
+#ifdef GR_ANDROID_BOOTSTRAP
+    snprintf(g_app_root, sizeof(g_app_root), "%s/decrypted-game", g_ext_files_dir);
+#else
     snprintf(g_app_root, sizeof(g_app_root), "%s/ux0/app/PCSA00011", g_ext_files_dir);
+#endif
     snprintf(g_save_dir, sizeof(g_save_dir), "%s/save", g_ext_files_dir);
     snprintf(g_ux0_dir, sizeof(g_ux0_dir), "%s/ux0", g_ext_files_dir);
     snprintf(g_meta_dir, sizeof(g_meta_dir), "%s/meta", g_ext_files_dir);
+#ifdef GR_ANDROID_BOOTSTRAP
+    snprintf(g_eboot_path, sizeof(g_eboot_path), "%s/eboot.bin.elf", g_app_root);
+#else
     snprintf(g_eboot_path, sizeof(g_eboot_path), "%s/eboot.bin.elf", g_ext_files_dir);
     if (!path_exists(g_eboot_path)) snprintf(g_eboot_path, sizeof(g_eboot_path), "%s/eboot.bin.elf", g_app_root);
+#endif
     /* <files>/gr_settings.txt (written by the launcher's settings screen) and then the optional <files>/gr_env.txt
      * (hand-edited, wins): KEY=VALUE lines become environment variables (GR_*, GXM_*) */
     for (const char *fname : {"gr_settings.txt", "gr_env.txt"}) {
