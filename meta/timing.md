@@ -239,6 +239,7 @@ Every address, original byte sequence, and replacement byte sequence below has b
 | 23 | `0x810cfaf2` | 4 | `44f21912` | `movw r2, #0x4119` | `42f28d02` | `movw r2, #0x208d` | `FUN_810cfad2`: Blanked async/GC slice budget (`16665` → `8333` µs) |
 | 24 | `0x81042db2` | 4 | `48f23520` | `movw r0, #0x8235` | `44f21a10` | `movw r0, #0x411a` | *(Optional)* `FUN_81042d36`: `SoundTick` sleep (`33333` → `16666` µs) |
 | 25 | `0x811a4d54` | 28 | `14f5ee70a0f98f1c02ef000d9ded042bb4ff404c9ded063b00ffd44d` | Load the airborne sideways retention factor | `94ed771ab1eec11a02ef000d9ded042bb4ff404c9ded063b00ffd44d` | Load and take the square root | `FUN_811a469c`: Apply the square root of the 30 Hz sideways retention factor each frame |
+| 26 | `0x810efb12` | 4 | `40f6c411` | `movw r1, #0x9c4` | `40f2e241` | `movw r1, #0x4e2` | `FUN_810ef908`: Advance the polygonal-demo clock by 1250 ticks per update at 60 fps |
 
 ### 7.2 Hardcoded `1/30f` (`0x3D088889` → `0x3C888889`) `MOVT` Patches (195 Sites Across 73 Functions)
 

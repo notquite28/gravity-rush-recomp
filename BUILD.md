@@ -56,8 +56,8 @@ This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. 
 
 Bootstrap 0.3.7 uses Android version code 10. Update in place with the same
 signing certificate to retain game data, saves, settings, imported drivers, and
-compatible cached builds. Do not uninstall or clear app data. This release
-does not fix the known 60 fps cutscene timing bug.
+compatible cached builds. Do not uninstall or clear app data. The published
+0.3.7 build does not include the opening timing fix.
 
 Install Python 3.12+, GNU `ar`, `patchelf`, and the Capstone Python bindings on the build host. Staging also uses CMake 3.31.6 and Ninja from the Android SDK. Set `kit` to an absolute empty directory and `cache` to an absolute package-cache directory outside the checkout. Set up the common native dependencies first. From the repository root:
 
@@ -130,10 +130,11 @@ First-time imports continue through **Import → Graphics → Controls → Ready
 
 The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under Graphics, and performance logging is under App.
 
-The bootstrap 0.3.5 Retroid comparison found roughly 2x faster in-engine opening
-camera and scene progression at 60 fps. The prerecorded intro movie matched
-between modes. This does not isolate the physics solver or establish correct
-timing elsewhere. Use 30 fps until fixed; see [the investigation](meta/fps60_status.md).
+The unreleased 60 fps patch restores both measured in-engine opening camera
+intervals without changing movie playback speed. A bootstrap built with this fix
+recompiles the guest library on the next **Play** and keeps compatible shaders
+and saves. Use 30 fps on published builds through 0.3.7 to avoid the opening
+speedup. See [the Retroid replay and its limits](meta/fps60_status.md).
 
 Updating from the Vita3K-source download build? Install over the old APK without clearing data. When **Reuse the previous game build?** appears, choose **Reuse** only if the existing game was built by that version. The old cache does not record its build inputs. If there is no compatible, complete candidate, only missing or changed parts are built. If the native loader rejects a prepared game library, the next **Play** rebuilds that library and keeps compatible shaders and saves.
 

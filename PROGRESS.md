@@ -10,8 +10,8 @@ menu, along with performance controls, touch controls, settings, and Quit.
 The old hide-shortcuts preference cannot hide the cog.
 
 The release retains the compatible 0.3.5 game and shader build identities.
-It does not change the guest timing patches or fix the fast 60 fps in-engine
-intro. Keep using 30 fps for original timing.
+It predates the opening timing fix and still needs 30 fps for the original
+opening timing.
 
 ## Verified on the Retroid Pocket 6
 
@@ -23,11 +23,11 @@ intro. Keep using 30 fps for original timing.
 | Translucent duplicate viewport | The quadrant duplicate was absent in the checked device frame. The Vulkan pixel test passed at 1× and 1.5×. | This checks the affected pass, not every transparency effect or driver. |
 | Offline Android bootstrap | The Retroid built the shared guest module and all 617 shaders. With the original `args.txt`, the same cache presented at 29.3 and 58.4 fps during the first 10 seconds of the corresponding launches. Switching rates did not rebuild the module or shaders. | The first shared build took about 22 minutes. The opening cutscene result above is from the standard build. |
 | Bootstrap PKG import | The Retroid imported PCSA00011 01.01 using only the PKG and matching `work.bin` with **Download Vita3K sources and import**. It returned to Play in about 19 seconds. The installed ELF, archive, and startup arguments matched their expected hashes, and no temporary import directory remained. An earlier test verified manual key-bundle import. | This test verified the import, not first Play or gameplay. |
-| Bootstrap 0.3.5 matched cutscene timing | At the same 1x resolution and Turnip driver, matching in-engine opening and post-fall camera segments took roughly half as long at 60 fps. The prerecorded movie matched playback speed between modes. Both modes presented near their requested rates. | Cutscene timing remains incorrect at 60 fps. This comparison did not isolate the physics solver or establish a root cause. Use 30 fps. |
+| Bootstrap opening timing at 60 fps | On the Retroid at 1× with Turnip, the unreleased clock fix restored the opening camera interval from 2.9 s to 6.1 s and the post-fall interval from 1.7 s to 3.4 s. The 30 fps reference took 6.0 s and 3.4 s. | The private probe stayed near 60 fps and movie playback matched. This does not verify physics, other cutscenes, or the experimental 120 fps build. |
 | Compiled build transfer | A compatible compiled game and shader ZIP exported from the OnePlus imported on the Retroid with bootstrap 0.3.5. The game data was transferred separately. | The ZIP contains native code derived from the game, not saves, game data, settings, keys, or drivers. Only import trusted exports. |
 | In-game cog preview | A signed preview installed over bootstrap 0.3.5 without clearing data. Tapping the cog opened the real menu with Recenter and Share Log, and the game reused its compiled cache. Settings remained byte-identical and the runtime presented near 30 fps with Turnip. | The Android 15 gesture-navigation check used an isolated NativeActivity surface and passed 35 UI assertions. It did not run the ARM64 game or verify gyro calibration there. The Retroid check used the preview before the 0.3.6 version bump. |
 
-The earlier `subtitlemovie.mp4` audio-thread comparison measured the prerecorded movie, not in-engine animation. The later matched camera recordings confirm a separate 60 fps timing bug. Measurements, reproduction steps, evidence location, and next investigation targets are in [meta/fps60_status.md](meta/fps60_status.md).
+The [timing investigation](meta/fps60_status.md) separates prerecorded playback from the in-engine opening, records the native clock measurements, and gives replay steps.
 
 ## Intermittent rendering issues
 
@@ -36,7 +36,7 @@ The earlier `subtitlemovie.mp4` audio-thread comparison measured the prerecorded
 
 ## What changed
 
-- **Timing.** The game originally retained 95% of sideways airborne velocity every frame. Applying that same factor twice as often at 60 fps made Kat miss the next gravity volume during the scripted fall. The stage-2 patch takes the square root of the authored retention factor per 60 fps step, leaving the 30 fps code unchanged. The experimental 120 fps recipe uses a fourth root. The 60 and 120 fps patch manifests each verified 226 entries with no rejects; 120 fps gameplay was not reverified.
+- **Timing.** At 60 fps the opening demo was still advancing 2,500 ticks per update even though the master clock used 1,250. The stage-2 patch matches the demo's step to the master step without changing authored frame times. The separate airborne damping patch preserves the original wall-time retention rate. Both patch manifests verify 227 entries with no rejects. The 120 fps adjustments have not been replayed.
 - **Rendering.** A transparency pass uses a 360×204 Vita viewport and writes a four-sample, 2×2 grid into a 720×408 target. The single-sample Vulkan backend now maps that logical viewport across the full attachment for that layout. Ordinary half-resolution passes stay separate.
 - **On-device compilation.** The launcher runs the bundled tools from its installed native library directory. It compiles common functions once and includes both versions of changed functions. The game library and shaders are cached separately by build inputs, not by APK update time or frame rate. Play selects the function versions and boot data patches before starting the guest. No separate Termux installation or phone download is required.
 - **Launcher and menu.** First-time setup follows Import, Graphics, Controls, and Ready. Settings are grouped into Graphics, Controls, Saves & data, and App, with Play always visible. The in-game top-right cog replaces separate Recenter and Share log shortcuts and opens the existing menu without relying on a held Back gesture. The cog cannot be hidden by the old shortcut-visibility preference.

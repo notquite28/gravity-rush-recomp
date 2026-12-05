@@ -55,6 +55,7 @@ CORE_IDS = {
     0x810E1824: "s2_anim_vfx_tick_810e1824",
     0x810E210E: "s2_anim_tick_810e210e",
     0x810A4AEA: "s2_obj_anim_tick_810a4aea",
+    0x810EFB12: "s2_polydemo_tick",
     0x81044CEC: "s2_screenfade_rgba_scale",
     0x81044D4E: "s2_screenfade_alpha_scale",
     0x8107937A: "s2_hudfatal_qte_scale_8107937a",
@@ -744,7 +745,8 @@ def derive_120(p):
         return "94ed771ab1eec11a02ef000d9ded042bb1eec11a9ded063ba0ffc049", p["what"].replace("square root", "fourth root")
     if pid in ("s2_lua_task_delay_ticks", "s2_anim_tick_810e123a"):
         return (enc_modimm(o[:4], 0x71) + enc_modimm(o[4:], 0x200)).hex(), p["what"].replace("1250", "625")
-    if pid in ("s2_anim_vfx_tick_810e1824", "s2_anim_tick_810e210e", "s2_obj_anim_tick_810a4aea"):
+    if pid in ("s2_anim_vfx_tick_810e1824", "s2_anim_tick_810e210e", "s2_obj_anim_tick_810a4aea",
+               "s2_polydemo_tick"):
         return enc_imm16(o, 625).hex(), p["what"].replace("1250", "625")
     if pid.startswith("s2_hudfatal_window_"):
         return enc_modimm(o, 1200).hex(), p["what"].replace("600", "1200")

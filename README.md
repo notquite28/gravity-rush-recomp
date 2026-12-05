@@ -32,7 +32,7 @@ with improvements the Vita couldn't do.
 
 | | Original PS Vita | This port |
 | :-- | :-- | :-- |
-| Frame rate | 30 fps | Stock **30 fps**, patched **60 fps** with known cutscene timing issues; experimental **120 fps** |
+| Frame rate | 30 fps | Stock **30 fps**, patched **60 fps**; experimental **120 fps** |
 | Screen | 960×544, 16:9 | Higher resolution, **widescreen** for modern phones (HUD placed at the edges) |
 | Controls | Vita buttons, touch, gyro | Bluetooth/USB **gamepads**, on-screen **touch controls**, phone **gyro** |
 | Graphics | Vita GPU | **Vulkan** (tested on Adreno 830 / Samsung Galaxy S25+, and NVIDIA on PC) |
@@ -56,7 +56,7 @@ with improvements the Vita couldn't do.
 
 - The bootstrap version is **0.3.7**, Android version code **10**. It adds in-app updates and expands the performance overlay. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
-- The ARM64 bootstrap builds both rates offline and reuses compatible game and shader caches independently. A matched Retroid Pocket 6 test of bootstrap 0.3.5 found roughly 2x faster in-engine intro progression at 60 fps, while the prerecorded movie played at the same speed. Use **30 fps** for now. See [the timing investigation](meta/fps60_status.md) and [PROGRESS.md](PROGRESS.md).
+- The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. The unreleased patch restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Published builds through 0.3.7 still run those scenes too fast at 60 fps; use 30 fps on those builds. See [the timing investigation](meta/fps60_status.md).
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
@@ -126,7 +126,7 @@ transfer, driver, and performance instructions.
 - **Shader translator** (`shadertool/`): converts the game's GPU shaders (GXP, SGX543 USSE) to SPIR-V offline.
 - **Frame-rate patches** (`tools/patches60.py`): the game's logic runs on a fixed 30 fps step. These verified binary
   patches change the step and rescale per-frame constants for 60 and 120 fps. Byte verification does not prove
-  correct gameplay timing; the Android 60 fps in-engine intro currently runs too fast.
+  correct timing in other cutscenes or during gameplay.
 - **Hosts**: `android/` (Java launcher + NDK native code, AAudio, gamepad/touch/gyro, PKG import and
   decryption of *your own* game package) and `desktop/` (SDL2, Windows).
 

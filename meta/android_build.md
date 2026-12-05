@@ -2,7 +2,7 @@
 
 These are historical notes for the private standard APK. For current GitHub APK installation and import instructions, see [the bootstrap guide](../BUILD.md#offline-android-bootstrap).
 
-## Current bootstrap 0.3.6
+## Bootstrap 0.3.6
 
 The ARM64 bootstrap uses version code 9. Update an existing bootstrap in place
 with the same signer to preserve imported data, saves, settings, drivers, and
@@ -12,9 +12,8 @@ The old hide-shortcuts setting cannot remove this menu entry point.
 
 The cog preview was installed and opened on the Retroid without rebuilding its
 game cache or changing settings. An isolated Android 15 NativeActivity UI check
-also exercised the menu with gesture navigation enabled. The version bump does
-not change guest timing: 60 fps in-engine intro progression remains too fast.
-Use 30 fps and see [the timing investigation](fps60_status.md).
+also exercised the menu with gesture navigation enabled. That release predates
+the opening timing fix; see [the Retroid replay](fps60_status.md).
 
 For guided import/setup, compiled-build transfer, driver selection, signing,
 and release auditing, use [BUILD.md](../BUILD.md). The older standard-APK

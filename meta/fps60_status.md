@@ -1,12 +1,35 @@
 # 60 fps variant - status
 
-## 2026-12-05: Retroid opening cutscene runs too fast at 60 fps
+## Retroid replay: opening timing fixed at 60 fps
 
-Unresolved. Matched recordings on the Retroid Pocket 6 show roughly 2x faster
-in-engine camera and scene progression at 60 fps. The prerecorded intro movie
-plays at the same speed in both modes. Use 30 fps until the timing bug is fixed.
-The older desktop conclusions below do not establish correct timing for this
-Android build.
+Tested in a separate Android probe build on the Retroid Pocket 6 at 1× internal
+resolution with Turnip Mesa 27.0.0-devel (`2648b2059f`). The published bootstrap
+through 0.3.7 does not include this fix.
+
+| Matched visual interval | 30 fps | 60 fps before | 60 fps with fix |
+|---|---:|---:|---:|
+| Opening camera | 6.0 s | 2.9 s | 6.1 s |
+| Post-fall camera | 3.4 s | 1.7 s | 3.4 s |
+
+The master clock held at about 75,000 ticks/s in both modes. The two demo
+camera tracks sampled their own timeline, which still advanced by 2,500 ticks
+per update at 60 fps. Trace samples showed about 150,000 and 146,000 camera
+ticks/s before the fix. The stage-2 patch at `0x810efb12` in `f_810ef908`
+changes only the per-update step to 1,250. Both camera tracks returned to about
+75,000 ticks/s; the authored frame-to-tick conversions and thresholds stayed
+unchanged.
+
+The patched run presented at 59.9–60.0 fps in steady windows. The prerecorded
+movie matched the 30 fps reference with a slope of 1.0000 over 109 frame matches
+spanning 69 seconds. The patch manifest verified 227 entries with zero rejects.
+This replay covers the two opening intervals and movie speed, not gameplay
+physics, other cutscenes, or 120 fps playback.
+
+## 2026-12-05: Bootstrap 0.3.5 regression baseline
+
+Matched recordings showed roughly 2x faster in-engine camera and scene
+progression at 60 fps. The prerecorded intro movie played at the same speed
+in both modes.
 
 Bootstrap 0.3.6 changes menu access and the Android version metadata, not the
 guest timing patches. The 0.3.5 measurements below remain the regression

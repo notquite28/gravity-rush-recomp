@@ -1,28 +1,29 @@
 # Gravity Rush (`PCSA00011`) — Verified 60 FPS Patch Set Summary
 
-Generated from [timing.md](meta/timing.md) and verified against `<dump>/PCSA00011/eboot.bin.elf` by [patches60.py](tools/patches60.py) -> [patches_60fps.json](meta/patches_60fps.json).
+Generated from [timing.md](timing.md) and verified against `<dump>/PCSA00011/eboot.bin.elf` by [patches60.py](../tools/patches60.py).
 
 ---
 
 ## 1. Counts per Stage
 
-Every candidate entry from `timing.md` (§7.1: 24 core sites, §7.2: 195 `movt` sites = **219 total**) matched its original bytes in `eboot.bin.elf` (seg0 file offset `0x1000` -> VA `0x81000000`, filesz `0x5253c8`; seg1 file offset `0x527000` -> VA `0x81526000`, filesz `0x816f4`). All 32 asset-keyframe `movt #0x3d08` sites listed in `timing.md` §5.2 were confirmed excluded (`195 patched + 32 excluded = 227` total `movt #0x3d08` instructions in seg0, `0` overlap, `0` unaccounted).
+The verifier checks 26 core sites, 195 `movt` sites, and six additional projection patches against the original ELF. The 32 asset-keyframe `movt #0x3d08` sites remain excluded, with no overlap or unaccounted sites.
 
 | Stage | Parsed | Verified (`patches`) | Rejected (`rejected`) | Verified Breakdown |
 | :--- | :---: | :---: | :---: | :--- |
 | **Stage 1** (display cap, timestep triplet, Lua `wait`) | 5 | **5** | **0** | `4` `data32` (seg1) + `1` `thumb_insn` (seg0: `0x81006992`) |
-| **Stage 2** (inlined constants, timers, budgets, `movt`) | 214 | **214** | **0** | `1` `data32` (seg1: `0x81527d90`) + `213` `thumb_insn` (seg0: `18` core incl. 6 sanctioned rewrites + `195` `movt`) |
-| **Total** | **219** | **219** | **0** | `5` `data32` + `214` `thumb_insn` verified (6 via `SANCTIONED_REWRITES`) |
+| **Stage 2** (inlined constants, timers, budgets, projection, `movt`) | 222 | **222** | **0** | `1` `data32` (seg1: `0x81527d90`) + `221` `thumb_insn` |
+| **Total** | **227** | **227** | **0** | `5` `data32` + `222` `thumb_insn` |
 
 Notes on Stage 2 verified entries:
 - `s2_lua_task_delay_ticks` (`0x810cd47c`, 8B) and `s2_anim_tick_810e123a` (`0x810e123a`, 8B) each span two adjacent 4-byte Thumb-2 instructions (`subs.w`/`adds.w` pair); both instructions individually pass the strict same-length, same-opcode, immediate-only check.
 - `s2_soundtick_sleep_us_opt` (`0x81042db2`, `movw r0, #0x8235 -> #0x411a`) is included in Stage 2 verified patches and tagged optional (`SoundTick` is already variable-`dt`).
+- `s2_polydemo_tick` (`0x810efb12`) changes the active demo step from 2,500 to 1,250 ticks. It leaves authored frame conversions alone. The [Retroid replay](fps60_status.md) confirmed the opening and post-fall camera timing at 60 fps.
 
 ---
 
 ## 2. Formerly Rejected Entries (6 Stage-2 `thumb_insn` Patches) -> now ACCEPTED as sanctioned rewrites
 
-The six sites below matched their original bytes but cannot be expressed as an "identical instruction, immediate-only change" (60.0f / 120.0f do not fit a VFP `vmov.f32` imm8, and `x*30` needs a different shift/sub shape). `tools/patches60.py` keeps the generic verifier strict and accepts them only through the explicit `SANCTIONED_REWRITES` table: original bytes must equal the ELF, original disassembly and new disassembly must equal the exact reviewed strings, same total length. Each carries `sanctioned_rewrite: true` plus the generic verifier's note in `patches_60fps.json`. `rejected` is now empty (219/219 verified).
+The six sites below matched their original bytes but cannot be expressed as an immediate-only change. `tools/patches60.py` accepts them through `SANCTIONED_REWRITES`: original bytes must match the ELF, original and replacement disassembly must match the reviewed strings, and the total lengths must match. The manifest records the verifier's note and `sanctioned_rewrite: true` for each.
 
 | ID | Addr | Orig -> New (60 fps) | Why it is correct |
 | :--- | :--- | :--- | :--- |
@@ -39,7 +40,7 @@ Recompiler: `recomp/ops_fp.py` already emits `fp32_to_{u32,s32}(fp32_scale(s0, n
 
 ## 2b. EXPERIMENTAL 120 fps patch set (`meta/patches_120fps.json`, `gen120/`)
 
-Derived automatically from the 60 fps set by `derive_120()` in `tools/patches60.py` (every derived patch re-verified against the ELF with the same strict verifier; 219/219 pass). Generated only, not built or run.
+Derived automatically from the 60 fps set by `derive_120()` in `tools/patches60.py`. The same verifier passes all 227 entries. The new opening step has not been replayed at 120 fps.
 
 | Item | 60 fps | 120 fps |
 | :--- | :--- | :--- |
@@ -49,7 +50,7 @@ Derived automatically from the 60 fps set by `derive_120()` in `tools/patches60.
 | Lua `wait` const `0x815a41ee` | 0.5 | 0.25 (`0x3e800000`) |
 | challenge divisor `0x81527d90` | 60 | 120 (`0x78`) |
 | 195 `movt #0x3d08` | `#0x3c88` | `#0x3c08` |
-| 2500-tick sites (5 insns) | 1250 | 625 (`0x71 + 0x200` for the `subs/adds.w` pairs) |
+| 2500-tick steps, including polygonal demos | 1250 | 625 (`0x71 + 0x200` for the `subs/adds.w` pairs) |
 | HUDFatal windows (4) | 600 | 1200 (`0x4b0`) |
 | GC budgets / soundtick (us) | 1666 / 8333 / 16666 | 833 / 4166 / 8333 |
 | fade + QTE `vcvt` fixed-point | `#1` | `#2` |
