@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import io
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -22,6 +23,8 @@ ROOT = HERE.parents[1]
 REPOSITORY = 'https://packages.termux.dev/apt/termux-main/'
 TERMUX_PREFIX = Path('data/data/com.termux/files/usr')
 SYSTEM_LIBS = {'libc.so', 'libdl.so', 'libm.so', 'liblog.so', 'libz.so', 'libandroid.so'}
+# These optional CPython modules are not used by the offline builder.
+UNUSED_EXTENSIONS = {'_dbm', '_gdbm', '_lzma', 'readline'}
 EXECUTABLES = {
     'clang': ('clang-21', 'libgr_clang.so'),
     'lld': ('lld', 'libgr_lld.so'),
@@ -94,6 +97,9 @@ def native_libs(roots, native, python, patchelf):
     library('libcapstone.so')
     ext_modules = python / 'lib/python3.14/lib-dynload'
     for p in sorted(ext_modules.glob('*.so')):
+        if p.name.split('.', 1)[0] in UNUSED_EXTENSIONS:
+            p.unlink()
+            continue
         # The Python import name must not change. Rewrite only dependency names.
         stage(p, p.with_suffix('.staged'))
         p.with_suffix('.staged').replace(p)
@@ -115,21 +121,43 @@ def add_sources(tools):
     shutil.copyfile(HERE / 'build_game_on_device.py', tools / 'build_game_on_device.py')
 
 
-def stage_ndk(ndk, tools):
-    host, = (ndk / 'toolchains/llvm/prebuilt').glob('linux-*')
+def stage_ndk(ndk, tools, manifest):
+    host, = (ndk.resolve() / 'toolchains/llvm/prebuilt').glob('linux-*')
     resource, = (host / 'lib/clang').iterdir()
     sysroot = host / 'sysroot'
-    shutil.copytree(sysroot / 'usr/include', tools / 'sysroot/usr/include', ignore=shutil.ignore_patterns('c++'))
+    copied = {}
+
+    def copy(source, relative):
+        dest = tools / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        with dest.open('rb') as stream:
+            copied[relative] = hashlib.file_digest(stream, 'sha256').hexdigest()
+
+    # All generated C includes the guest ABI or <stdint.h>. Keep only its
+    # ARM64/API 29 C include closure, not the NDK's other SDK headers.
+    runtime = tools.resolve() / 'runtime'
+    deps = subprocess.check_output(
+        [host / 'bin/clang', '--no-default-config', '--target=aarch64-linux-android29',
+         '--sysroot=' + str(sysroot), '-resource-dir', resource, '-std=gnu11', '-O1',
+         '-DGUEST_HAVE_FP=1', '-I', runtime, '-x', 'c', '-M', '-MT', 'headers', '-'],
+        input='#include "guest.h"\n', text=True)
+    for name in shlex.split(deps.removeprefix('headers:').replace('\\\n', '')):
+        path = Path(name)
+        if path.is_relative_to(sysroot / 'usr/include'):
+            copy(path, Path('sysroot') / path.relative_to(sysroot))
+        elif path.is_relative_to(resource / 'include'):
+            copy(path, Path('clang-resource') / path.relative_to(resource))
+        elif not path.is_relative_to(runtime):
+            raise ValueError(f'Unexpected guest compiler include: {path}')
+
     lib = Path('usr/lib/aarch64-linux-android/29')
-    dest = tools / 'sysroot' / lib
-    dest.mkdir(parents=True)
     for f in ('crtbegin_so.o', 'crtend_so.o', 'libc.so', 'libm.so', 'libdl.so'):
-        shutil.copyfile(sysroot / lib / f, dest / f)
-    shutil.copytree(resource / 'include', tools / 'clang-resource/include')
+        copy(sysroot / lib / f, Path('sysroot') / lib / f)
     builtins = Path('lib/linux/libclang_rt.builtins-aarch64-android.a')
-    dest = tools / 'clang-resource' / builtins
-    dest.parent.mkdir(parents=True)
-    shutil.copyfile(resource / builtins, dest)
+    copy(resource / builtins, Path('clang-resource') / builtins)
+    manifest.write_text(''.join(f'{copied[path]}  {path.as_posix()}\n' for path in sorted(copied)),
+                        encoding='ascii')
 
 
 def stage_notices(roots, ndk, notices):
@@ -146,6 +174,8 @@ def stage_notices(roots, ndk, notices):
             shutil.copyfile(source, notices / f'{name}-{p.name}')
     for name in ('NOTICE', 'NOTICE.toolchain'):
         shutil.copyfile(ndk / name, notices / f'android-ndk-{name}')
+    for license_file in sorted((HERE / 'licenses').glob('*.txt')):
+        shutil.copyfile(license_file, notices / license_file.name)
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', notices / 'THIRD_PARTY_NOTICES.md')
 
 
@@ -177,7 +207,7 @@ def main():
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'lib', 'include'))
         native_libs(roots, native, python, args.patchelf)
         add_sources(tools)
-        stage_ndk(args.ndk, tools)
+        stage_ndk(args.ndk, tools, assets / 'bootstrap-ndk.sha256')
         stage_notices(roots, args.ndk, assets / 'build-tool-licenses')
         shutil.copyfile(HERE / 'bootstrap-termux.lock', assets / 'bootstrap-termux.lock')
         shutil.copyfile(ROOT / 'android/app/src/main/assets/adrenotools-LICENSE.txt', assets / 'adrenotools-LICENSE.txt')

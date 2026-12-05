@@ -54,7 +54,7 @@ python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 -
 
 Use C11/C++17, CMake and Ninja, Python 3 with Capstone for recompilation, and glslang for shaders. There is no Node or Bun toolchain. GXM needs volk and Vulkan-Headers; media uses FAAD2 via `tools/fetch_aac.ps1`. For Android use the Gradle wrapper, JDK 21, SDK 35, build-tools 35.0.0, NDK 27.0.12077973, and CMake 3.31.6.
 
-Keep game dumps, game licenses, keys, keystores, generated C and metadata, translated shaders, plaintext APKs, and private logs out of commits and releases. Ignore rules are not exhaustive. CI encrypts the APK before creating a draft. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for toolchain redistribution requirements; do not publish or dispatch builds without authorization.
+Keep game dumps, game licenses, keys, keystores, generated game code and metadata, translated game shaders, and private logs out of commits and releases. Do not commit APKs. Only the audited key-free bootstrap is eligible for a public binary release, subject to the redistribution terms in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Do not publish or dispatch builds without authorization.
 
 ## Testing & QA
 
