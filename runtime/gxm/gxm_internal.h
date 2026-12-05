@@ -244,7 +244,12 @@ GpuFrameTimingRef vk_gpu_frame_boundary();  /* seal the producer's frame before 
 void vk_gpu_frame_presented(GpuFrameTiming &frame);
 extern "C" uint64_t gxm_gpu_timing_begin();
 extern "C" void gxm_gpu_timing_end(uint64_t generation);
-extern "C" int64_t gxm_gpu_timing_take_ns(uint64_t generation);
+/* Both outputs are required and are written only when a sample is drained. */
+extern "C" bool gxm_gpu_timing_take_ns(uint64_t generation, int64_t *span_ns, int64_t *covered_ns);
+/* 0 = Vulkan not initialized, 1 = timestamp pool unavailable, 2 = timestamps available. */
+extern "C" int gxm_gpu_timing_status();
+/* Empty if unavailable. Valid until the next call on this thread or until it exits. */
+extern "C" const char *gxm_gpu_driver_name();
 void  vk_invalidate_range(uint32_t addr, uint32_t size);   /* guest memory unmapped/overwritten: drop cached textures */
 /* display */
 struct DisplayFB { uint32_t base = 0, pitch = 0, pixfmt = 0, width = 960, height = 544; };

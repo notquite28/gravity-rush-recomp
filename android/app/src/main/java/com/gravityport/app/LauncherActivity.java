@@ -82,7 +82,7 @@ public class LauncherActivity extends Activity {
     private TextView driverStatus;
     private Thread driverWorker;
     private GameBuild gameBuild;
-    private Button releaseLink;
+    private Button updateButton;
     private Button importCompiledBuild, exportCompiledBuild;
     private static final java.util.concurrent.atomic.AtomicBoolean BUILD_CACHE_BUSY =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -102,9 +102,13 @@ public class LauncherActivity extends Activity {
     private int settingsPage;
     private boolean setupActive;
     private int setupStep = 1;
-    // Release check state belongs to the launcher process; all access is on the UI thread.
+    // Launcher-process update state, accessed only on the UI thread.
+    private static final Handler UPDATE_MAIN = new Handler(Looper.getMainLooper());
     private static BootstrapReleaseCheck.Update availableUpdate;
-    private static boolean checkingRelease;
+    private static boolean checkingRelease, downloadingUpdate, showCheckResult;
+    private static boolean checkedUpdateCache;
+    private static File preparedUpdate;
+    private static String updateNotice;
     private static WeakReference<LauncherActivity> currentLauncher = new WeakReference<>(null);
 
     @Override
@@ -138,37 +142,72 @@ public class LauncherActivity extends Activity {
         } else {
             buildUi();
         }
-        if (BuildConfig.GR_BOOTSTRAP) checkForRelease();
+        if (BuildConfig.GR_BOOTSTRAP && availableUpdate == null) checkForRelease(false);
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
+    protected void onResume() {
+        super.onResume();
         if (BuildConfig.GR_BOOTSTRAP) {
             currentLauncher = new WeakReference<>(this);
-            refreshReleaseLink();
+            refreshUpdateUi();
         }
     }
 
     @Override
-    protected void onStop() {
+    protected void onPause() {
         if (currentLauncher.get() == this) currentLauncher.clear();
-        super.onStop();
+        super.onPause();
     }
 
-    private static void checkForRelease() {
-        if (availableUpdate != null || checkingRelease) return;
+    private void checkForRelease(boolean requested) {
+        showCheckResult |= requested;
+        if (checkingRelease) return;
         checkingRelease = true;
-        Handler main = new Handler(Looper.getMainLooper());
+        boolean coldStart = !checkedUpdateCache;
+        checkedUpdateCache = true;
+        Context context = getApplicationContext();
+        refreshCurrentUpdateUi();
         new Thread(() -> {
-            BootstrapReleaseCheck.Update update = BootstrapReleaseCheck.check(BuildConfig.VERSION_NAME);
-            main.post(() -> {
-                checkingRelease = false;
-                availableUpdate = update;
-                LauncherActivity launcher = currentLauncher.get();
-                if (launcher != null && !launcher.isFinishing()) launcher.refreshReleaseLink();
-            });
+            if (coldStart) {
+                try {
+                    if (BootstrapUpdate.discardAbandonedDownload(context.getCacheDir().toPath())) {
+                        UPDATE_MAIN.post(() -> reportDiscardedUpdate(
+                                "The previous update download was cleared. Download it again to install."));
+                    }
+                } catch (IOException | SecurityException e) {
+                    UPDATE_MAIN.post(() -> reportDiscardedUpdate(
+                            "The previous update cannot be resumed. Download it again to install."));
+                }
+            }
+            try {
+                BootstrapReleaseCheck.Update update = BootstrapReleaseCheck.check(BuildConfig.VERSION_NAME);
+                UPDATE_MAIN.post(() -> finishReleaseCheck(update, null));
+            } catch (IOException | SecurityException e) {
+                UPDATE_MAIN.post(() -> finishReleaseCheck(null, "Could not check for updates. Check your connection and try again."));
+            }
         }, "gr-release-check").start();
+    }
+
+    private static void reportDiscardedUpdate(String message) {
+        updateNotice = message;
+        refreshCurrentUpdateUi();
+    }
+
+    private static void finishReleaseCheck(BootstrapReleaseCheck.Update update, String failure) {
+        checkingRelease = false;
+        if (failure == null) availableUpdate = update;
+        if (showCheckResult && (failure != null || update == null)) {
+            updateNotice = failure == null ? "No newer installable release found." : failure;
+            showCheckResult = false;
+        }
+        if (update != null) showCheckResult = true;
+        refreshCurrentUpdateUi();
+    }
+
+    private static void refreshCurrentUpdateUi() {
+        LauncherActivity launcher = currentLauncher.get();
+        if (launcher != null && !launcher.isFinishing()) launcher.refreshUpdateUi();
     }
 
     @Override
@@ -197,25 +236,123 @@ public class LauncherActivity extends Activity {
         return t;
     }
 
-    private void addReleaseLink(LinearLayout col) {
+    private void addUpdateButton(LinearLayout col) {
         if (!BuildConfig.GR_BOOTSTRAP) return;
-        releaseLink = new Button(this);
-        releaseLink.setAllCaps(false);
-        releaseLink.setVisibility(View.GONE);
-        col.addView(releaseLink);
-        refreshReleaseLink();
+        updateButton = actionButton(col, "Check for updates", false, this::onUpdateClick);
+        renderUpdateButton();
     }
 
-    private void refreshReleaseLink() {
-        if (releaseLink == null || availableUpdate == null) return;
-        releaseLink.setText("View update " + availableUpdate.version() + " on GitHub");
-        releaseLink.setOnClickListener(v -> {
+    private void renderUpdateButton() {
+        if (updateButton == null) return;
+        updateButton.setText(downloadingUpdate ? "Downloading update…"
+                : checkingRelease ? "Checking for updates…"
+                : preparedUpdate != null ? "Install update " + availableUpdate.version()
+                : availableUpdate != null ? "Update to " + availableUpdate.version() : "Check for updates");
+        updateButton.setEnabled(!downloadingUpdate && !checkingRelease);
+    }
+
+    private void refreshUpdateUi() {
+        renderUpdateButton();
+        if (updateButton == null || !updateButton.isAttachedToWindow() || updateBlocked()) return;
+        if (updateNotice != null) {
+            Toast.makeText(this, updateNotice, Toast.LENGTH_LONG).show();
+            updateNotice = null;
+        }
+        if (showCheckResult && !checkingRelease && availableUpdate != null) {
+            showCheckResult = false;
+            promptUpdate();
+        }
+    }
+
+    private boolean updateBlocked() {
+        return BUILD_CACHE_BUSY.get() || PACKAGE_BUSY.get() || importing || driverWorker != null;
+    }
+
+    private void onUpdateClick() {
+        if (updateBlocked()) {
+            showMessage("App is busy", "Finish the current import, transfer, or build before updating.");
+        } else if (preparedUpdate != null) {
+            installUpdate();
+        } else if (availableUpdate != null) {
+            showCheckResult = false;
+            promptUpdate();
+        } else {
+            checkForRelease(true);
+        }
+    }
+
+    private void promptUpdate() {
+        BootstrapReleaseCheck.Update update = availableUpdate;
+        new AlertDialog.Builder(this).setTitle("Update to " + update.version() + "?")
+                .setMessage("Download the update and confirm installation in Android. Your game data, saves, and settings stay in place.")
+                .setPositiveButton("Download", (d, w) -> downloadUpdate(update))
+                .setNeutralButton("Release notes", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl())));
+                    } catch (ActivityNotFoundException e) {
+                        showMessage("Release notes", update.releaseUrl());
+                    }
+                })
+                .setNegativeButton("Not now", null).show();
+    }
+
+    private void downloadUpdate(BootstrapReleaseCheck.Update update) {
+        if (downloadingUpdate || checkingRelease) return;
+        downloadingUpdate = true;
+        renderUpdateButton();
+        Context context = getApplicationContext();
+        new Thread(() -> {
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(availableUpdate.url())));
-            } catch (ActivityNotFoundException ignored) {
+                File apk = BootstrapUpdate.download(context, update);
+                UPDATE_MAIN.post(() -> finishUpdateDownload(apk, "Download complete. Select Install update to continue."));
+            } catch (IOException | SecurityException e) {
+                UPDATE_MAIN.post(() -> finishUpdateDownload(null,
+                        "Update download failed: " + e.getMessage() + ". Check for updates to try again."));
             }
-        });
-        releaseLink.setVisibility(View.VISIBLE);
+        }, "gr-update-download").start();
+    }
+
+    private static void finishUpdateDownload(File apk, String message) {
+        downloadingUpdate = false;
+        preparedUpdate = apk;
+        if (apk == null) {
+            availableUpdate = null;
+            showCheckResult = false;
+        }
+        updateNotice = message;
+        refreshCurrentUpdateUi();
+    }
+
+    private void installUpdate() {
+        if (!preparedUpdate.isFile()) {
+            preparedUpdate = null;
+            renderUpdateButton();
+            showMessage("Update not found", "Android cleared the download. Download it again to continue.");
+            return;
+        }
+        try {
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                new AlertDialog.Builder(this).setTitle("Allow app updates")
+                        .setMessage("Allow Gravity Rush to install apps in Android Settings. Return here and select Install update again.")
+                        .setPositiveButton("Open Android Settings", (d, w) -> {
+                            try {
+                                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.fromParts("package", getPackageName(), null)));
+                            } catch (ActivityNotFoundException | SecurityException e) {
+                                showMessage("Installation blocked", "Android does not allow installation from this app.");
+                            }
+                        })
+                        .setNegativeButton("Cancel", null).show();
+                return;
+            }
+            Uri apk = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", preparedUpdate);
+            Intent install = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(apk, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(install);
+        } catch (ActivityNotFoundException | IllegalArgumentException | SecurityException e) {
+            showMessage("Could not open installer", "Install the APK manually from the GitHub release.");
+        }
     }
 
     private LinearLayout column() {
@@ -322,7 +459,7 @@ public class LauncherActivity extends Activity {
         setupActive = true;
         setupStep = step;
         zrifField = null;
-        releaseLink = null;
+        updateButton = null;
         prefs.edit().putInt(P_SETUP_STEP, step).apply();
         LinearLayout root = column();
         root.setBackgroundColor(0xFF101820);
@@ -667,7 +804,7 @@ public class LauncherActivity extends Activity {
         hint(col, "Show frame rate, CPU, memory, temperatures, and available GPU measurements.");
         col.addView(section("Startup"));
         col.addView(toggle("Go straight to the game", P_SKIP, false));
-        hint(col, "Skip this screen on startup. Hold Back in game and choose Settings to return.");
+        hint(col, "Skip this screen on startup. Open the in-game cog menu and choose Graphics & control settings to return.");
         actionButton(col, "Run setup guide", false, () -> {
             prefs.edit().putBoolean(P_SETUP_COMPLETE, false).apply();
             showSetupStep(1);
@@ -675,10 +812,9 @@ public class LauncherActivity extends Activity {
         col.addView(section("Troubleshooting"));
         col.addView(toggle("Detailed performance logging", P_PERF, false));
         hint(col, "Records GPU profiling details in a larger log. Leave off for normal play.");
-        addReleaseLink(col);
+        addUpdateButton(col);
 
-
-        TextView help = label("Hold Back in game for the menu: settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
+        TextView help = label("Tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
         help.setPadding(0, dp(16), 0, 0);
         col.addView(help);
 
@@ -1100,7 +1236,7 @@ public class LauncherActivity extends Activity {
                 + "keep the app open and the screen on. Only Gravity Rush (PCSA00011, version 01.01) is supported.", 12, dim);
         note.setPadding(0, dp(16), 0, 0);
         col.addView(note);
-        addReleaseLink(col);
+        addUpdateButton(col);
         setContentView(sv);
     }
 
@@ -1521,7 +1657,7 @@ public class LauncherActivity extends Activity {
     private TextView progressText;
 
     private void buildProgressUi(String title, Runnable stop) {
-        releaseLink = null;
+        updateButton = null;
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(0xFF101820);
@@ -1650,7 +1786,7 @@ public class LauncherActivity extends Activity {
         actionButton(pkg, "Import PKG + license", false, this::buildPkgImportUi);
         col.addView(section("What happens next?"));
         hint(col, "Graphics → Controls → Ready. First Play builds the game locally. No emulator or separate Termux install is needed.");
-        addReleaseLink(col);
+        addUpdateButton(col);
         setContentView(scroll);
     }
 

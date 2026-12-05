@@ -27,9 +27,10 @@ final class BootstrapReleaseCheck {
 
     private BootstrapReleaseCheck() {}
 
-    record Update(String version, String url) {}
+    static final long MAX_APK_BYTES = 256L * 1024 * 1024;
+    record Update(String version, String releaseUrl, String apkUrl, long size, String sha256) {}
 
-    static Update check(String installedVersion) {
+    static Update check(String installedVersion) throws IOException {
         try {
             Update best = null;
             for (int page = 1; ; page++) {
@@ -42,7 +43,9 @@ final class BootstrapReleaseCheck {
                     connection.setRequestProperty("Accept", "application/vnd.github+json");
                     connection.setRequestProperty("X-GitHub-Api-Version", "2026-03-10");
                     connection.setRequestProperty("User-Agent", "Gravity-Rush-Bootstrap");
-                    if (connection.getResponseCode() != HttpsURLConnection.HTTP_OK) return null;
+                    if (connection.getResponseCode() != HttpsURLConnection.HTTP_OK) {
+                        throw new IOException("GitHub returned HTTP " + connection.getResponseCode());
+                    }
                     try (InputStream in = connection.getInputStream()) {
                         Update candidate = fromResponse(in, best == null ? installedVersion : best.version());
                         if (candidate != null) best = candidate;
@@ -53,8 +56,8 @@ final class BootstrapReleaseCheck {
                     connection.disconnect();
                 }
             }
-        } catch (IOException | JSONException | SecurityException ignored) {
-            return null;
+        } catch (JSONException e) {
+            throw new IOException("Invalid GitHub release response", e);
         }
     }
 
@@ -93,8 +96,14 @@ final class BootstrapReleaseCheck {
         if (assets == null) return null;
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.optJSONObject(i);
-            if (asset != null && APK_NAME.equals(asset.opt("name")) && "uploaded".equals(asset.opt("state"))) {
-                return new Update(version, "https://github.com/" + REPO + "/releases/tag/" + tag);
+            if (asset == null || !APK_NAME.equals(asset.opt("name")) || !"uploaded".equals(asset.opt("state"))) continue;
+            String base = "https://github.com/" + REPO + "/releases/";
+            String apk = base + "download/" + tag + "/" + APK_NAME;
+            long size = asset.optLong("size", -1);
+            String digest = asset.optString("digest");
+            if (apk.equals(asset.opt("browser_download_url")) && size > 0 && size <= MAX_APK_BYTES
+                    && digest.matches("sha256:[0-9a-f]{64}")) {
+                return new Update(version, base + "tag/" + tag, apk, size, digest.substring(7));
             }
         }
         return null;

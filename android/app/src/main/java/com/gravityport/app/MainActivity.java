@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
@@ -87,7 +88,8 @@ public class MainActivity extends NativeActivity {
     private native long nativeGetPresentCount();
     private native long nativeBeginGpuTiming();
     private native void nativeEndGpuTiming(long generation);
-    private native long nativeTakeGpuFrameNsForGeneration(long generation);
+    private native int nativeTakeGraphicsSample(long generation, long[] gpu, long[] intervals);
+    private native String nativeGraphicsDriver();
     private long gpuTimingGeneration;
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
@@ -391,12 +393,13 @@ public class MainActivity extends NativeActivity {
         button.setFocusableInTouchMode(false);
 
         GradientDrawable background = new GradientDrawable();
-        background.setColor(0xCC182436);
-        background.setCornerRadius(dpToPx(12));
-        background.setStroke(dpToPx(1), 0xE656B6F7);
-        button.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(0x6656B6F7), background, null));
-        int padding = dpToPx(12);
+        background.setColor(0x66182436);
+        background.setCornerRadius(dpToPx(9));
+        background.setStroke(dpToPx(1), 0x6656B6F7);
+        button.setBackground(new InsetDrawable(new RippleDrawable(
+                ColorStateList.valueOf(0x6656B6F7), background, null), dpToPx(7)));
+        button.setImageAlpha(204);
+        int padding = dpToPx(15);
         button.setPadding(padding, padding, padding, padding);
         button.setOnClickListener(v -> showGameMenuUi());
         return button;
@@ -423,7 +426,6 @@ public class MainActivity extends NativeActivity {
         popup.setTouchable(true);
         popup.setOutsideTouchable(false);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        popup.setElevation(dpToPx(4));
 
         int margin = dpToPx(16);
         int endInset = 0, topInset = 0;
@@ -501,7 +503,7 @@ public class MainActivity extends NativeActivity {
     private GamePerformance gamePerformance() {
         if (performance == null) {
             performance = new GamePerformance(this, performanceHandler, this::safePresentCount,
-                    this::nativeTakeGpuFrameNsForGeneration);
+                    this::nativeTakeGraphicsSample, this::nativeGraphicsDriver);
         }
         return performance;
     }

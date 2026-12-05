@@ -23,7 +23,7 @@ import java.text.DecimalFormatSymbols;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
-import java.util.function.LongUnaryOperator;
+import java.util.function.Supplier;
 
 /** Samples the game process and keeps one CSV in the performance cache directory. */
 final class GamePerformance {
@@ -32,14 +32,20 @@ final class GamePerformance {
     private static final String CSV_HEADER = "elapsed_ms,presented_fps,mean_frame_interval_ms,"
             + "process_cpu_percent_one_core,game_pss_mib,system_available_ram_mib,battery_temp_c,android_thermal_status,"
             + "system_used_ram_mib,system_total_ram_mib,soc_temp_c,gpu_busy_percent,gpu_clock_mhz,"
-            + "gpu_max_clock_mhz,game_kgsl_kernel_mib,gpu_queue_elapsed_ms_per_frame\n";
+            + "gpu_max_clock_mhz,game_kgsl_kernel_mib,gpu_queue_elapsed_ms_per_frame,"
+            + "gpu_timestamp_coverage_ms_per_frame,one_percent_low_fps,vulkan_driver\n";
     private static final double MIB = 1024.0 * 1024;
     private static final double GIB = MIB * 1024;
 
     private final Context context;
     private final Handler main;
     private final LongSupplier presentCount;
-    private final LongUnaryOperator gpuFrameNs;
+    private final GraphicsSampler graphicsSampler;
+    private final Supplier<String> graphicsDriver;
+
+    interface GraphicsSampler {
+        int read(long generation, long[] gpu, long[] intervals);
+    }
     private HandlerThread thread;
     private Handler worker;
     private volatile SamplingRun active;
@@ -50,11 +56,13 @@ final class GamePerformance {
     private File csvFile;
     private boolean csvStarted;
 
-    GamePerformance(Context context, Handler main, LongSupplier presentCount, LongUnaryOperator gpuFrameNs) {
+    GamePerformance(Context context, Handler main, LongSupplier presentCount,
+                    GraphicsSampler graphicsSampler, Supplier<String> graphicsDriver) {
         this.context = context.getApplicationContext();
         this.main = main;
         this.presentCount = presentCount;
-        this.gpuFrameNs = gpuFrameNs;
+        this.graphicsSampler = graphicsSampler;
+        this.graphicsDriver = graphicsDriver;
     }
 
     void start(Consumer<String> display, long gpuTimingGeneration) {
@@ -110,19 +118,19 @@ final class GamePerformance {
     private void appendCsv(String row) {
         File csv = csvFile();
         long size = csv.length();
-        // The row and header are ASCII. Replace atomically on first write or at the cap
-        // so readers never see a truncated file or a missing header.
-        boolean append = csvStarted && size > 0 && size + row.length() <= MAX_CSV_BYTES;
+        byte[] bytes = row.getBytes(StandardCharsets.UTF_8);
+        // Replace atomically on first write or at the cap, including the header.
+        boolean append = csvStarted && size > 0 && size + bytes.length <= MAX_CSV_BYTES;
         File target = csv;
         if (!append) {
             File directory = csv.getParentFile();
             if (size == 0) directory.mkdirs();
             target = new File(directory, ".gravity-rush-performance.tmp");
-            row = CSV_HEADER + row;
         }
         try {
             try (FileOutputStream out = new FileOutputStream(target, append)) {
-                out.write(row.getBytes(StandardCharsets.UTF_8));
+                if (!append) out.write(CSV_HEADER.getBytes(StandardCharsets.UTF_8));
+                out.write(bytes);
             }
             if (!append) {
                 Files.move(target.toPath(), csv.toPath(), StandardCopyOption.ATOMIC_MOVE,
@@ -142,6 +150,10 @@ final class GamePerformance {
         private final IntentFilter batteryFilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
         private final DeviceSensors sensors = new DeviceSensors(new File("/sys").toPath(), Process.myPid());
         private final DecimalFormat decimal = new DecimalFormat("0.0", DecimalFormatSymbols.getInstance(Locale.ROOT));
+        private final long[] gpu = new long[3]; // status, queue span ns, timestamp coverage ns
+        private final long[] intervals = new long[FramePacing.SAMPLE_CAPACITY];
+        private boolean graphicsAvailable;
+        private String driver;
         private long lastMs = -1;
         private long lastPresentCount = -1;
         private long lastCpuMs = -1;
@@ -149,6 +161,7 @@ final class GamePerformance {
         SamplingRun(Consumer<String> display, long gpuTimingGeneration) {
             this.display = display;
             this.gpuTimingGeneration = gpuTimingGeneration;
+            graphicsAvailable = gpuTimingGeneration != 0;
         }
 
         @Override
@@ -160,6 +173,7 @@ final class GamePerformance {
             long elapsed = now - lastMs;
             long frames = count - lastPresentCount;
             boolean hasFrameDelta = lastMs >= 0 && elapsed > 0 && lastPresentCount >= 0 && frames >= 0;
+            boolean first = lastMs < 0;
             String fps = hasFrameDelta ? decimal.format(frames * 1000.0 / elapsed) : "";
             String interval = hasFrameDelta && frames > 0 ? decimal.format((double) elapsed / frames) : "";
             String cpu = lastCpuMs >= 0 && cpuMs >= lastCpuMs && elapsed > 0
@@ -194,17 +208,34 @@ final class GamePerformance {
             String kgslMemory = kgslBytes < 0 ? "" : decimal.format(kgslBytes / MIB);
 
             if (active != this) return;
-            long gpuNs = gpuTimingGeneration != 0 ? gpuFrameNs.applyAsLong(gpuTimingGeneration) : -1;
+            int intervalCount = 0;
+            if (graphicsAvailable) {
+                try {
+                    intervalCount = graphicsSampler.read(gpuTimingGeneration, gpu, intervals);
+                    if (driver == null) driver = graphicsDriver.get();
+                } catch (UnsatisfiedLinkError e) {
+                    graphicsAvailable = false; // Old private prebuilts can still report FPS and sensors.
+                }
+            }
             if (active != this) return;
-            String gpuFrame = gpuNs < 0 ? "" : decimal.format(gpuNs / 1_000_000.0);
+            String queue = graphicsAvailable && gpu[1] >= 0 ? decimal.format(gpu[1] / 1_000_000.0) : "";
+            String coverage = graphicsAvailable && gpu[2] >= 0 ? decimal.format(gpu[2] / 1_000_000.0) : "";
+            String graph = FramePacing.graph(intervals, intervalCount);
+            double lowFps = FramePacing.lowFps(intervals, intervalCount);
+            String low = Double.isNaN(lowFps) ? "" : decimal.format(lowFps);
+            String missingGpu = context.getString(!graphicsAvailable || gpu[0] == 1
+                    ? R.string.performance_unsupported : first || gpu[0] == 0
+                    ? R.string.performance_waiting : R.string.performance_no_sample);
             if (sessionStartMs < 0) sessionStartMs = now;
             appendCsv((now - sessionStartMs) + "," + fps + "," + interval + "," + cpu + "," + pss + ","
                     + (hasRam ? decimal.format(available / MIB) : "") + "," + temp + ","
                     + (thermal == null ? "" : thermal.name()) + ","
                     + (hasRam ? decimal.format(used / MIB) + "," + decimal.format(total / MIB) : ",") + ","
-                    + soc + "," + busy + "," + clock + "," + maxClock + "," + kgslMemory + "," + gpuFrame + "\n");
+                    + soc + "," + busy + "," + clock + "," + maxClock + "," + kgslMemory + "," + queue
+                    + "," + coverage + "," + low + "," + (driver == null ? "" : "\"" + driver.replace("\"", "\"\"") + "\"") + "\n");
             String text = context.getString(R.string.performance_readout,
-                    measurement(fps, 0), measurement(interval, R.string.performance_ms),
+                    first ? context.getString(R.string.performance_waiting) : measurement(fps, 0),
+                    measurement(interval, R.string.performance_ms),
                     measurement(cpu, R.string.performance_percent), measurement(pss, R.string.performance_mib),
                     measurement(ram, 0), measurement(temp, R.string.performance_celsius),
                     measurement(soc, R.string.performance_celsius),
@@ -212,11 +243,15 @@ final class GamePerformance {
                     measurement(busy, R.string.performance_percent),
                     clock.isEmpty() || maxClock.isEmpty() ? measurement(clock, R.string.performance_mhz)
                             : context.getString(R.string.performance_mhz_pair, clock, maxClock),
-                    measurement(kgslMemory, R.string.performance_mib), measurement(gpuFrame, R.string.performance_ms));
+                    measurement(kgslMemory, R.string.performance_mib),
+                    queue.isEmpty() ? missingGpu : measurement(queue, R.string.performance_ms),
+                    coverage.isEmpty() ? missingGpu : measurement(coverage, R.string.performance_ms),
+                    measurement(low, 0), graph.isEmpty() ? context.getString(R.string.performance_unavailable) : graph,
+                    driver == null ? context.getString(R.string.performance_unavailable) : driver);
             main.post(() -> {
                 if (active != this) return;
                 display.accept(text);
-                worker.postDelayed(this, SAMPLE_MS);
+                worker.postDelayed(this, first ? 1_000 : SAMPLE_MS);
             });
         }
     }

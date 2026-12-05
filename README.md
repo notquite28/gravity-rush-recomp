@@ -78,6 +78,11 @@ keep its data. On a new installation, follow **Import → Graphics → Controls 
 Ready** using your own supported dump. Start with 30 fps and the System driver.
 Lower the internal resolution if performance is poor.
 
+In builds with the in-app updater, use **App → Check for updates**, download
+the offered update, then confirm it in Android's installer. The published
+0.3.6 APK still uses a GitHub link; install the first updater-enabled build
+over it manually. See [Update in place](BUILD.md#update-in-place).
+
 The launcher has **Graphics**, **Controls**, **Saves & data**, and **App** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
 under App reopens the guide without resetting your choices. The first Play

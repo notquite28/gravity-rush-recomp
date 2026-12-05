@@ -74,7 +74,26 @@ adb shell am start -n com.gravityport.app.bootstrap/com.gravityport.app.Launcher
 
 This debug build uses your local debug certificate. If you already installed an APK signed by the project's update key, use a build with that same signer to upgrade it; Android will reject a differently signed APK.
 
-On startup the bootstrap checks public GitHub Releases and links to the newest version with an uploaded bootstrap APK. The check doesn't block startup, use a GitHub account, or install anything. It ignores drafts and prereleases.
+### Update in place
+
+In builds with the in-app updater, the launcher checks public GitHub releases
+in the background. Use **App → Check for updates** to check again, or
+**Update to …** when a newer release is already known. Drafts and
+prereleases are ignored. The launcher offers the highest newer release with
+the bootstrap APK and its SHA-256 digest.
+
+Choose **Download**, then **Install update**. The app checks the download size
+and SHA-256, package name, version, and signing certificate before handing it to
+Android. If Android asks you to allow installs from Gravity Rush, enable the
+setting, return to the launcher, and tap **Install update** again. Android
+still asks you to confirm. Canceling does not uninstall the app or erase data.
+If Android stops the launcher while Settings is open, the launcher discards
+the old download on restart. Download the update again to install it. If a
+download fails, use **Check for updates** to get a fresh release offer.
+
+If your installed version only links to GitHub, or Android blocks the in-app
+installer, download the signed APK from Releases and open it manually.
+Install over the existing app without uninstalling.
 
 ### Import a decrypted ZIP (no keys)
 
@@ -142,11 +161,11 @@ Quit game ask for confirmation because progress since the last save is lost.
 
 ### Compare performance runs
 
-Enable **Performance overlay** in the launcher or the in-game cog menu. It shows presented FPS, mean frame interval, game-process CPU and PSS, and system RAM used/total. **Bat** is battery temperature; **SoC** is the hottest readable CPU/GPU thermal zone. **Throttle None** means Android reports no thermal throttling.
+Enable **Performance overlay** in the launcher or the in-game cog menu. It shows FPS and intervals from accepted Vulkan presents, not display scanout. The pacing graph shows peak intervals in chronological bins, capped at 50 ms. **1% low** is the inverse mean of the slowest 1% of sampled intervals and needs at least 100 samples. **Bat** is battery temperature; **SoC** is the hottest readable CPU/GPU thermal zone. **Throttle None** means Android reports no thermal throttling. **Driver** reports the active Vulkan driver, not the selected launcher option.
 
 On Adreno devices that expose the counters to the app, the overlay also shows device-wide GPU busy percentage, current/maximum GPU clock, and the game's KGSL kernel allocations. This memory figure does not include imported buffers or other GPU allocation categories. It uses shared system RAM; don't add it to PSS. Unreadable counters show a dash and are blank in the CSV.
 
-**GPU queue/frame** averages the elapsed graphics-queue span for frames whose presents were accepted by Vulkan. It includes gaps between the first and last scene or upload timestamps and can overlap work from earlier submissions. It does not explicitly time the swapchain blit, and it measures neither GPU busy time nor display latency. It needs timestamp support from the active Vulkan driver.
+**GPU work** estimates how much time the frame's scene and upload timestamp intervals cover. It excludes gaps and counts overlapping intervals only once. **Queue** is the full first-to-last span, so it includes the gaps. Neither is a hardware utilization counter: individual intervals can still overlap work from earlier submissions, and neither explicitly times the swapchain blit or measures display latency. Timestamp metrics need driver support. The overlay distinguishes startup sampling, no completed sample in the window, and unavailable timing. Both values and the 1% low are recorded in the CSV.
 
 Use **Share performance CSV** from the cog menu to save a run. For a fair comparison, start each run at a similar battery temperature and compare the same scene at the same resolution, with only the frame rate or driver changed. Export each run before starting the next.
 

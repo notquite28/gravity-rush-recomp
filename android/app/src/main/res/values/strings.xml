@@ -10,7 +10,9 @@
     <string name="share_performance_csv">Share performance CSV</string>
     <string name="performance_waiting">Sampling…</string>
     <string name="performance_unavailable">—</string>
-    <string name="performance_readout">FPS %1$s | Frame %2$s\nCPU %3$s | PSS %4$s\nRAM %5$s\nBat %6$s | SoC %7$s\nThrottle %8$s\nGPU %9$s | %10$s\nGPU queue/frame %12$s\nKGSL kernel %11$s</string>
+    <string name="performance_unsupported">Unavailable</string>
+    <string name="performance_no_sample">No sample</string>
+    <string name="performance_readout">FPS %1$s | Frame %2$s\n1%% low %14$s\n%15$s\nCPU %3$s | PSS %4$s\nRAM %5$s | Bat %6$s\nSoC %7$s | Throttle %8$s\nGPU load %9$s | %10$s\nGPU work %13$s | Queue %12$s\nKGSL kernel %11$s\nDriver %16$s</string>
     <string name="performance_ms">%1$s ms</string>
     <string name="performance_percent">%1$s%%</string>
     <string name="performance_mib">%1$s MiB</string>

@@ -22,6 +22,9 @@ GxmProf g_prof;
 
 namespace {
 GpuTiming &timing = *new GpuTiming();
+std::mutex gpu_info_mu;
+int gpu_status = 0;
+char gpu_driver[VK_MAX_DRIVER_NAME_SIZE]{};
 
 bool read_gpu_interval(GpuFrameTiming &frame, uint32_t query) {
     uint64_t t[2];
@@ -52,7 +55,21 @@ void vk_gpu_frame_presented(GpuFrameTiming &frame) { timing.presented(frame); }
 
 extern "C" uint64_t gxm_gpu_timing_begin() { return timing.begin(); }
 extern "C" void gxm_gpu_timing_end(uint64_t generation) { timing.end(generation); }
-extern "C" int64_t gxm_gpu_timing_take_ns(uint64_t generation) { return timing.take_ns(generation); }
+extern "C" bool gxm_gpu_timing_take_ns(uint64_t generation, int64_t *span_ns, int64_t *covered_ns) {
+    return timing.take_ns(generation, *span_ns, *covered_ns);
+}
+
+extern "C" int gxm_gpu_timing_status() {
+    std::lock_guard<std::mutex> lk(gpu_info_mu);
+    return gpu_status;
+}
+
+extern "C" const char *gxm_gpu_driver_name() {
+    thread_local char name[VK_MAX_DRIVER_NAME_SIZE];
+    std::lock_guard<std::mutex> lk(gpu_info_mu);
+    strcpy(name, gpu_driver);
+    return name;
+}
 
 /* ================================================================================================ */
 /* GPU memory sub-allocator                                                                          */
@@ -425,7 +442,7 @@ static bool create_instance() {
     return true;
 }
 
-static bool create_device() {
+static bool create_device(VkPhysicalDeviceDriverProperties &driver) {
     uint64_t surf = 0;
     if (plat_vk_create_surface(V.inst, &surf) != 0) { GXM_LOGE("plat_vk_create_surface failed"); return false; }
     V.surf = (VkSurfaceKHR)surf;
@@ -469,7 +486,6 @@ static bool create_device() {
         (V.props.apiVersion >= VK_API_VERSION_1_2 || std::any_of(exts.begin(), exts.end(), [](const auto &ext) {
             return !strcmp(ext.extensionName, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
         }))) {
-        VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
         VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver };
         vkGetPhysicalDeviceProperties2(V.phys, &props);
         GXM_LOGI("Vulkan driver: %s (id=%d), %s", driver.driverName, (int)driver.driverID, driver.driverInfo);
@@ -644,12 +660,18 @@ bool vk_init(const SceGxmInitParamsHost &p) {
         else if (on && forced && ar >= 1.0f && ar < 1.74f) { g_wide_aspect = ar; GXM_LOGI("narrow aspect on: %.4f (render targets %ux%u, HUD scaled to the width)", g_wide_aspect, vkc_wide_full_w(), (uint32_t)ceilf(408.0f * V.scale)); }
         else if (on) GXM_LOGI("aspect %.3f: stock 16:9 (pillarbox / letterbox on the screen)", ar);
     }
-    if (!create_instance() || !create_device()) return false;
+    VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    if (!create_instance() || !create_device(driver)) return false;
     create_layouts_and_ring();
     create_dummies();
     V.comp_thread = std::thread(comp_main);
     extern void vkd_init();
     vkd_init();
+    {
+        std::lock_guard<std::mutex> lk(gpu_info_mu);
+        strcpy(gpu_driver, driver.driverName);
+        gpu_status = V.timing_pool ? 2 : 1;
+    }
     GXM_LOGI("Vulkan backend ready, render scale %.2f", V.scale);
     return true;
 }
@@ -667,6 +689,11 @@ static void save_pipeline_cache() {
 void vk_save_pipeline_cache_if_dirty() { if (V.pipe_count != V.pipe_saved) save_pipeline_cache(); }
 
 void vk_shutdown() {
+    {
+        std::lock_guard<std::mutex> lk(gpu_info_mu);
+        gpu_status = 0;
+        gpu_driver[0] = '\0';
+    }
     if (!V.dev) return;
     vkDeviceWaitIdle(V.dev);
     { std::lock_guard<std::mutex> lk(V.sub_mu); V.quit = true; }
