@@ -11,6 +11,9 @@ This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlo
 | Opening cutscene at 60 fps | The installed standard build reached the follow-up dialogue and returned control to Kat. | The heavier scene still dipped to about 46 fps at 1×. Graphics profiling showed more time waiting for the GPU. The 0.75× preset was not benchmarked in that comparison. |
 | Translucent duplicate viewport | The quadrant duplicate was absent in the checked device frame. The Vulkan pixel test passed at 1× and 1.5×. | This checks the affected pass, not every transparency effect or driver. |
 | Offline Android bootstrap | The Retroid built the shared guest module and all 617 shaders. With the original `args.txt`, the same cache presented at 29.3 and 58.4 fps during the first 10 seconds of the corresponding launches. Switching rates did not rebuild the module or shaders. | The first shared build took about 22 minutes. The opening cutscene result above is from the standard build. |
+| Bootstrap PKG import | The Retroid rejected an empty key bundle, then imported the owned PCSA00011 01.01 PKG with its raw `work.bin` and a separately supplied Vita key bundle. The launcher returned to Play and the validated ELF, archive, and startup arguments were installed. | Verified through import, not a fresh on-device game build or gameplay. The APK payload audit and a scan for embedded signatures from the test key bundle passed. |
+
+The opening pre-rendered `subtitlemovie.mp4` ran its audio thread for 14.51 s at 30 fps and 14.46 s at 60 fps in matched logs. This does not measure the animation or transitions of in-engine scenes. Compare the same automatic scene segment at both rates, without advancing dialogue, before changing the timing patches.
 
 ## Intermittent rendering issues
 
@@ -25,7 +28,7 @@ This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlo
 
 ## Before any public binary release
 
-- The standard APK still inherits upstream’s key-bearing PKG importer. The bootstrap uses an already-decrypted ZIP with `eboot.bin.elf`, `Gravite.psarc`, and `args.txt` at its root and does not package that importer. The signed bootstrap APK passed checks for absent importer, generated game libraries, and game shader assets.
+- The standard APK still uses the private key-bearing importer. The bootstrap has two input paths: an already-decrypted ZIP, or a PKG plus matching license and a user-supplied Vita key bundle. The bootstrap APK does not include Vita keys, game data, or precompiled game output.
 - The dump importer rejects bad ELF and archive hashes, missing files, unexpected paths, duplicate entries, and cancellation without publishing a partial install.
 - The 0.3.0 Actions build passed its payload and signer checks and remains an encrypted draft. It omits Termux notices stored as symlinks to a shared license package. Updated staging resolves those links and adds the NDK notices; a local release build packaged 31 notice files and passed its payload and signer checks.
 - The 0.3.1 candidate drops gdbm, Readline, and liblzma. The remaining libiconv and Zstandard binaries match Termux's ARM64 build checksums. The kit ships 44 inventoried NDK files instead of full header trees, plus the r30 libc++ and libc++abi license texts. Retroid smoke tests passed for the embedded Python, ARM64 compiler and linker, and shader validator; the APK payload audit also passed. The older encrypted draft is unchanged.
