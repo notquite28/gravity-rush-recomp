@@ -86,7 +86,7 @@ Copy your PCSA00011 01.01 `.pkg` and its matching `work.bin` or `.rif` to the ph
 
 For the first import, connect to the internet and tap **Download Vita3K sources and import**. No `.grkeys` file is required. The app tries the current Vita3K sources first and uses a tested, checksum-verified revision if that fails. It does not install Vita3K, upload your game or license, or keep the source files.
 
-After a successful import, the app saves the generated key bundle in private storage excluded from Android backups. For another import, select the PKG and license and tap **Start import** to use the cache offline. Selecting a local bundle overrides the cache for that import. **Clear cached Vita keys** in **Game data** removes the cache without touching the game or saves.
+After a successful import, the app saves the generated key bundle in private storage excluded from Android backups. For another import, select the PKG and license and tap **Start import** to use the cache offline. Selecting a local bundle overrides the cache for that import. **Clear cached Vita keys** under **Saves & data** removes the cache without touching the game or saves.
 
 If the download fails and you don't have cached keys, prepare a bundle from your local Vita3K checkout with its submodules populated. The bundle is specific to this port; `prod.keys` and `work.bin` are not substitutes.
 
@@ -102,7 +102,18 @@ The staging script downloads or reuses checksum-pinned packages listed in `andro
 
 The first **Play** builds the shared 30/60 fps game library and translates the shaders. Keep the launcher open until the game starts. Switching frame rates uses the same output. APK updates reuse each compatible part separately: a shader update can translate shaders without recompiling the game, and a guest code or timing update can rebuild the library without translating unchanged shaders. Output and `last-build.log` live under app-private `files/game-build/`. The phone does not need Termux.
 
+First-time imports continue through **Import → Graphics → Controls → Ready**, with settings saved at each step. You can close the guide and resume it later. Existing installations keep their saved settings and go straight to the launcher. **Run setup guide** under **App** starts it again without changing your choices.
+
+The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under Graphics, and performance logging is under App.
+
 Updating from the Vita3K-source download build? Install over the old APK without clearing data. When **Reuse the previous game build?** appears, choose **Reuse** only if the existing game was built by that version. The old cache does not record its build inputs. If there is no compatible, complete candidate, only missing or changed parts are built. If the native loader rejects a prepared game library, the next **Play** rebuilds that library and keeps compatible shaders and saves.
+
+### Move a compiled build to another Android device
+
+On the source device, open **Saves & data → Export compiled build ZIP**. Install the same bootstrap release on the destination, import your game data, then choose **Import compiled build ZIP** under **Saves & data**. A compatible export skips guest compilation and shader translation on first Play. The app checks the build identities and file checksums before installing it; a different build recipe needs a fresh build.
+
+The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. Transfer saves separately.
+
 
 ### Compare performance runs
 
