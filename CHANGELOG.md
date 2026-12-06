@@ -1,6 +1,12 @@
-# Android bootstrap changelog
+# Changelog
 
 ## Unreleased
+
+## [PC builder 0.1.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0) - 2026-12-06
+
+- Added a Linux desktop builder for private Android bootstrap import ZIPs. Use an owned PKG and matching license with a local key bundle, or start from an already decrypted dump. Run it with `uv` and import the ZIPs before the first Play to skip compilation on the phone.
+- A Ryzen 7 7700 built the guest and all 617 shaders in 10m 44s. The OnePlus cold build took about 47m 12s in the same comparison. The OnePlus imported the PC-built cache and booted without recompiling.
+- This source-only release works with Android bootstrap 0.3.8. No new APK or Android update is required.
 
 ## [0.3.8](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.8) - 2026-12-05
 

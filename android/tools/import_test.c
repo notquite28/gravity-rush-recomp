@@ -2,6 +2,7 @@
  *   import_test <game.pkg> <license> <dest_dir>
  * <license> is either a path to a 512-byte rif/work.bin, or a path to a text file holding the zRIF string
  * (the contents are never printed). Build: see import_test_build.sh */
+/* With GR_IMPORT_USER_KEYS, pass a fourth argument: a local .grkeys bundle. */
 #include "gr_import.h"
 #include "gr_keys.h"
 #include <stdio.h>
@@ -33,7 +34,23 @@ static int prog(void *ud, int phase, uint64_t done, uint64_t total, const char *
 }
 
 int main(int argc, char **argv) {
+#ifdef GR_IMPORT_USER_KEYS
+    if (argc != 5) { fprintf(stderr, "usage: %s game.pkg license dest keys.grkeys\n", argv[0]); return 2; }
+    FILE *kf = fopen(argv[4], "rb");
+    if (!kf) { perror("key bundle"); return 2; }
+    uint8_t bundle[GR_KEY_MAX + 1];
+    size_t nkeys = fread(bundle, 1, sizeof bundle, kf);
+    int key_error = ferror(kf);
+    fclose(kf);
+    GrKeyRows rows;
+    GrImportKeys keys;
+    if (key_error || !gr_key_bundle_parse(bundle, nkeys, &rows, &keys)) {
+        fprintf(stderr, "Invalid Vita import key bundle.\n");
+        return 2;
+    }
+#else
     if (argc < 4) { fprintf(stderr, "usage: %s game.pkg license dest\n", argv[0]); return 2; }
+#endif
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror("pkg"); return 2; }
     seek64(f, 0);
@@ -47,7 +64,11 @@ int main(int argc, char **argv) {
     if (!lf) { perror("license"); return 2; }
     unsigned char lic[4096]; size_t ln = fread(lic, 1, sizeof lic - 1, lf); fclose(lf);
     GrImportParams p; memset(&p, 0, sizeof p);
+#ifdef GR_IMPORT_USER_KEYS
+    p.keys = &keys;
+#else
     p.keys = gr_private_import_keys();
+#endif
     p.src.read = rd; p.src.ctx = f; p.src.size = size;
     p.dest_root = argv[3];
     p.progress = prog;
@@ -56,6 +77,7 @@ int main(int argc, char **argv) {
     else { memcpy(zr, lic, ln); zr[ln] = 0; p.zrif = zr; }
     char msg[512];
     int rc = gr_import_run(&p, msg, sizeof msg);
+    fclose(f);
     fprintf(stderr, "result %d: %s\n", rc, msg);
     return rc;
 }

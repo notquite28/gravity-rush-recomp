@@ -102,6 +102,10 @@ the save controls. Compiled ZIPs contain game-derived native code; keep them
 private and import only trusted exports. See [BUILD.md](BUILD.md) for import,
 transfer, driver, and performance instructions.
 
+To skip Android compilation, download the [PC builder source release](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0)
+and follow the [Linux build instructions](BUILD.md#build-the-bootstrap-cache-on-a-pc).
+It builds private import ZIPs from your own game. It does not replace the Android APK.
+
 
 ---
 

@@ -37,6 +37,32 @@ opening timing.
 
 The [timing investigation](meta/fps60_status.md) separates prerecorded playback from the in-engine opening, records the native clock measurements, and gives replay steps.
 
+## PC and phone build times
+
+The PC and OnePlus 0.3.8 tests started from the same decrypted PCSA00011 01.01
+inputs and built both frame rates plus all 617 shaders. These are single runs.
+
+| Device | Time | What was timed |
+| --- | ---: | --- |
+| Ryzen 7 7700, Linux | 10m 44s | Build the shared guest and translate shaders. Writing the two ZIPs took another 4s. |
+| OnePlus | About 47m 12s | First Play with an empty cache until the build log recorded completion. Second Play reused both cache entries. |
+| Retroid Pocket 6, earlier bootstrap | About 22m | An earlier cold, dual-rate build. Different device and build, not a controlled comparison. |
+
+The PC took about one quarter of the OnePlus time in this run. PKG decryption,
+USB transfer, and ZIP import were not included in that comparison. The PC-built
+cache imported on the OnePlus and presented frames about 15 seconds after Play
+at the selected 60 fps, without rebuilding. The PC PKG path was checked for
+invalid arguments, license size, and key bundles; a real PKG was not built end
+to end in this run.
+
+The recipe translates the guest separately for each frame rate, then merges
+the results before native compilation. The OnePlus build logged 21,014 shared
+functions and 100 mode-dependent functions. The merged library compiled in
+88 translation units, one at a time. Building both variants adds translation
+work, but the earlier 22-minute Retroid build also supported both modes. The
+tests did not record per-stage wall times or CPU clocks on the phones, so they
+do not explain the gap. Switching frame rates does not invalidate either cache.
+
 ## Intermittent rendering issues
 
 - **Dialogue text flashes in the top-left.** Reported when tapping to advance a dialogue bubble: the same text briefly appears outside the bubble, then disappears. The 60 fps recording of two advances in the Kat/Dusty dialogue showed the old text clear and the next line appear normally. A later retry also did not reproduce the flash. On recurrence, note the line being advanced and whether the flashed text is the outgoing or incoming line. Capture the tap and the next few frames before changing settings.

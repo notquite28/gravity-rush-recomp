@@ -144,6 +144,37 @@ On the source device, open **Saves & data → Export compiled build ZIP**. Insta
 
 The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. Transfer saves separately.
 
+### Build the bootstrap cache on a PC
+
+Use a Linux PC (or a Linux environment on Windows) with `uv`, Clang, LLD, and
+`glslangValidator`. For a PKG, also install a native C compiler (`cc`) and
+prepare a private `.grkeys` bundle using the local Vita3K instructions above.
+Use the same trusted ARM64 bootstrap APK that you install on the phone.
+Download the source archive from [PC builder v0.1.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0),
+extract it, and run the command from its root. This is a separate tool release,
+not an Android app update. It has been tested with bootstrap 0.3.8.
+
+```sh
+uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
+  --apk /private/gravity-rush-bootstrap-arm64.apk \
+  --pkg /private/GravityRush.pkg --work-bin /private/work.bin \
+  --keys /private/vita-import.grkeys --out /private/gr-pc-build
+```
+
+If you already have the decrypted files, replace `--pkg`, `--work-bin`, and
+`--keys` with `--dump /private/decrypted-game`. The tool prints separate times
+for preparing the inputs, building game code and shaders, and writing the ZIPs.
+On the phone, import `decrypted-dump.zip` using **I have a decrypted ZIP**, then
+import `compiled-build.zip` under **Saves & data** before pressing **Play**.
+Keep both ZIPs and the license and key bundle private. The builder does not
+upload files or copy the keys or license into either ZIP.
+
+The build uses the selected APK's recipe and cache identities. It translates
+both 30 and 60 fps variants, merges the shared code into one ARM64 library,
+and translates the shaders once. The phone can use that cache at either frame
+rate. A different APK can require a new cache even if the game dump is unchanged.
+See [measured build times and test limits](PROGRESS.md#pc-and-phone-build-times).
+
 ### Open the in-game menu
 
 Tap the **settings cog in the top-right corner**. It opens Resume, Performance
