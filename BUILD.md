@@ -8,7 +8,7 @@ Use an owned *Gravity Rush* PCSA00011 01.01 dump. The executable is the decrypte
 | --- | --- | --- |
 | Standard Android | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, distinct 30 fps and stage-2 60 fps game libraries, translated shaders, and the key-bearing importer. |
 | Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, key-free PKG importer, Python/Capstone, Clang/lld, glslang, and build scripts. No Vita keys or game-derived output. |
-| Windows | MinGW-w64 with SDL2 and Vulkan | Executable with compiled game code. Launch with the owned app directory and ELF. |
+| Experimental Windows desktop | x86-64 Windows, Vulkan; build with MinGW-w64 and SDL2 | `grport.exe` from a local build. Requires generated game code, translated shaders, and the owned decrypted game files. No prebuilt Windows release. |
 
 The APK builds have separate app IDs. The standard APK contains private material and must stay private. Only the key-free bootstrap is prepared for GitHub Releases. Drafts are not public downloads.
 
@@ -152,7 +152,7 @@ The ZIP contains native code derived from your game. Only import your own export
 
 ### Build the bootstrap cache on a PC
 
-Use a Linux PC (or a Linux environment on Windows) with `uv`, Clang, LLD, and
+Use Linux or WSL 2 on Windows (not yet verified end to end), with `uv`, Clang, LLD, and
 `glslangValidator`. For a PKG, also install a native C compiler (`cc`) and
 prepare a private `.grkeys` bundle using the local Vita3K instructions above.
 Use the same trusted ARM64 bootstrap APK that you install on the phone.
@@ -160,6 +160,7 @@ Download the source archive from [PC builder v0.1.1](https://github.com/notquite
 extract it, and run the command from its root. The builder uses the recipe in
 the APK you pass it. Both v0.1.0 and v0.1.1 pick up the faster 0.3.9 recipe
 when you pass the 0.3.9 APK.
+The ZIPs are for Android only. This tool does not build a Windows executable.
 
 ```sh
 uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
@@ -221,6 +222,11 @@ Use **Share performance CSV** from the cog menu to save a run. For a fair compar
 
 ## Manual generation and Windows
 
+The native Windows host is experimental and build-from-source only. Older
+desktop builds reached an early tutorial in [historical tests](PROGRESS.md#windows-desktop-status),
+but the current revision has not been verified on Windows. The Android APK and
+PC builder ZIPs are not Windows game builds.
+
 Stage matching metadata under `meta/` when available. Set `elf` and `glslang` to absolute paths before running:
 
 ```sh
@@ -232,15 +238,22 @@ python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 -
 
 The supported ELF contains the complete shader corpus. Check `shadertool/out/manifest.json` for a nonzero count and `translated == count`. The optional 120 fps patch output is generated when `--only-60` is omitted. Use `--meta-dir` with an empty directory to test ELF-only discovery. Keep `--only HEXADDR` output inside a scratch directory; generation removes stale chunks in the chosen output directory.
 
-On Windows, unpack SDL2 under `third_party/SDL2-2.32.10/x86_64-w64-mingw32` and use a MinGW-w64 toolchain:
+On Windows, put MinGW-w64 `gcc` and `g++` on `PATH`, unpack the x86-64 SDL2
+development files under `third_party/SDL2-2.32.10/x86_64-w64-mingw32`, and run
+the following in PowerShell from the repository root after generating `gen/`
+and `shadertool/out/` above. The generation block uses Bash syntax.
 
 ```powershell
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGR_MAX_GEN_JOBS=2
+cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGR_GEN_DIR=gen -DGR_MAX_GEN_JOBS=2
 cmake --build build --target grport
 .\build\grport.exe --app C:\path\to\PCSA00011 --eboot C:\path\to\eboot.bin.elf
 ```
 
-`--app` points to the decrypted app directory containing `Gravite.psarc`. Use `GR_SHADER_DIR` if the default shader directory is unsuitable. The empty function-table stub can compile but cannot run the game.
+`--app` points to the decrypted app directory containing `Gravite.psarc` and
+the original `args.txt`. CMake copies `SDL2.dll` next to the executable. The
+default shader directory is the checkout's `shadertool/out/`; override it with
+`GR_SHADER_DIR` if needed. A successful build with the empty function-table
+stub does not mean the game can launch.
 
 ## Signing, verification, and CI
 

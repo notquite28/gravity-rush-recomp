@@ -111,6 +111,9 @@ or redistribute these game-derived captures or private logs.
   matches between modes. Test gameplay physics separately before claiming
   that the physics solver is corrected.
 
+The desktop tests below are historical. See
+[Windows desktop status](../PROGRESS.md#windows-desktop-status) for current support.
+
 ## UPDATE 2026-11-28: the 6 rejected sites are now patched (219/219), 120 fps set generated
 - `tools/patches60.py` keeps the generic "same insn, immediate-only" verifier, plus an explicit `SANCTIONED_REWRITES` table for the 6 form-changing sites
   (orig bytes must match the ELF, orig and new disassembly must equal exact reviewed strings, same byte length):

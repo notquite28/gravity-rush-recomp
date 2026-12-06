@@ -1,5 +1,9 @@
 # Gravity Rush (PCSA00011) native Android port — design
 
+This document records the original design, including the Windows test host.
+See [current platform status](PROGRESS.md#windows-desktop-status) and
+[build instructions](BUILD.md) for current support and releases.
+
 ## Hard rule
 NO EMULATION in the shipped port. Game code is statically recompiled ARMv7 -> C -> native (arm64 Android,
 x86_64 Windows/Android-emulator for testing). Every Sony API the game imports is reimplemented natively

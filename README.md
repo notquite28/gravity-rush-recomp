@@ -1,8 +1,8 @@
-# Gravity Rush static recompilation for Android and Windows
+# Gravity Rush static recompilation
 
 <p align="center">
-  <b>The PS Vita classic, running natively on Android phones and Windows PCs: no emulator.</b><br>
-  30 fps · experimental 60/120 fps · widescreen · higher resolution · gyro · gamepad &amp; touch
+  <b>A native Android port of the PS Vita classic, with an experimental Windows build from source.</b><br>
+  Android: 30/60 fps · widescreen · higher resolution · gyro · gamepad &amp; touch
 </p>
 
 <p align="center">
@@ -22,12 +22,9 @@ This project makes that game run **directly on modern devices**, the way a game 
 Normally, playing a Vita game on a phone means an **emulator**: a program that pretends to be a Vita and
 translates the game's instructions while it runs. That costs a lot of performance.
 
-This project does the translation **once, ahead of time**. The game's original machine code is converted into
-regular C code, then compiled for your phone or PC like any other app. Around it sits a new layer written from
-scratch that does the jobs the Vita's own system used to do: graphics, sound, controls, saving and loading.
-
-The result is a normal Android app (or Windows program) that runs the original game's logic at full speed,
-with improvements the Vita couldn't do.
+This project translates the game's original machine code ahead of time into C,
+then compiles it to run natively. The runtime replaces the Vita's graphics,
+audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 
 ## What you get
 
@@ -56,6 +53,7 @@ with improvements the Vita couldn't do.
 ## Status
 
 - The latest Android bootstrap is **0.3.9**, version code **12**. Install updates over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
+- **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
 - The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. 0.3.8 restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Use 30 fps on builds through 0.3.7 to avoid the opening speedup. See [the timing investigation](meta/fps60_status.md).
 - 0.3.9 shortens the first build by sharing function discovery and compiling two C files at a time. The [Retroid cold build](PROGRESS.md#pc-and-phone-build-times) took 15m 18s, down from about 22m in an earlier run. The PC builder uses the same faster recipe when given the 0.3.9 APK.
@@ -93,6 +91,8 @@ install it over the existing app. Don't uninstall or clear its data.
 
 ### PC and phone: build on PC, then import
 
+This builds files for **playing on Android**, not a Windows copy of the game.
+
 On Windows, use [WSL 2 with Ubuntu](https://learn.microsoft.com/windows/wsl/install).
 Open the Ubuntu terminal and follow the Linux steps below, including installing
 the Linux versions of the tools inside Ubuntu. Extract the source and build
@@ -122,8 +122,8 @@ builder does not run directly in PowerShell. WSL 2 has not been tested end to en
    choose `compiled-build.zip`. Once the app says the build is ready, tap **Play**.
    A compatible cache skips compilation on the phone. Keep both ZIPs private.
 
-To play natively on Windows rather than prepare an Android cache, see the
-[Windows build instructions](BUILD.md#manual-generation-and-windows).
+If you want to try running the game itself on Windows, use the separate
+[experimental desktop build instructions](BUILD.md#manual-generation-and-windows).
 
 ## Android updates and controls
 
@@ -180,7 +180,7 @@ transfer, driver, and performance instructions.
 
 ## Building
 
-See [BUILD.md](BUILD.md) for the Windows build, the standard Android APK, the offline Android bootstrap, and the private CI workflow.
+See [BUILD.md](BUILD.md) for the Android builds, experimental Windows host, and private CI workflow.
 
 ## Credits
 

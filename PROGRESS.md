@@ -2,6 +2,17 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Windows desktop status
+
+The repository includes an experimental native Windows host in `desktop/`.
+[Historical desktop runs](meta/fps60_status.md#120-fps-variant-experimental-desktop-verified-2026-11-28)
+reached the early post-movie tutorial. They do not
+verify gameplay on the current branch or a full playthrough. There is no
+downloadable Windows executable. To try it, follow the
+[source build instructions](BUILD.md#manual-generation-and-windows).
+The Linux PC builder, including the WSL 2 route, produces Android import ZIPs
+only and is not the desktop host.
+
 ## Bootstrap 0.3.9
 
 Android version code 12. The game build shares function discovery between

@@ -2,10 +2,10 @@
 
 ## Project Overview
 
-Native Android and Windows port of *Gravity Rush*. Translate the original ARMv7
-code ahead of time and replace Vita APIs with native implementations. Use an
-owned PCSA00011 version 01.01 dump. No emulator or interpreter ships with the
-game; Unicorn is a test dependency.
+Native Android port of *Gravity Rush* with an experimental Windows host built
+from source. Translate the original ARMv7 code ahead of time and replace Vita
+APIs with native implementations. Use an owned PCSA00011 version 01.01 dump.
+No emulator or interpreter ships with the game; Unicorn is a test dependency.
 
 ## Architecture & Data Flow
 
@@ -64,10 +64,10 @@ python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 -
 - Audit: `python android/tools/verify_bootstrap_apk.py "$apk" "$kit"`, before and
   after signing. Align before signing; verify certificate, package/version,
   non-debuggability, and `zipalign -c -P 16 4 "$apk"` separately.
-- Windows: `cmake -S . -B build -G Ninja -DGR_MAX_GEN_JOBS=2`, then
-  `cmake --build build --target grport`; run
-  `build/grport.exe --app APP_DIR --eboot ELF` with MinGW-w64/SDL2 available.
-  The empty function-table fallback compiles but cannot run the game.
+- Experimental Windows host: see [BUILD.md](BUILD.md#manual-generation-and-windows)
+  for the MinGW-w64 build of `grport.exe`. The empty function-table fallback
+  compiles but cannot run the game. The WSL 2 PC builder produces Android
+  import ZIPs, not `grport.exe`.
 - Lint: no repo-wide lint command. `(cd shadertool && python lint_rbw.py)` checks
   shader register reads; inspect the report.
 
