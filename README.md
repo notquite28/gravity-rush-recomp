@@ -98,7 +98,7 @@ the Linux versions of the tools inside Ubuntu. Extract the source and build
 under your Ubuntu home folder, not `/mnt/c`, for faster file access. The PC
 builder does not run directly in PowerShell. WSL 2 has not been tested end to end.
 
-1. In your Linux environment, extract the [PC builder source archive](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0).
+1. In your Linux environment, extract the [PC builder source archive](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1).
    Install `uv`, Clang, LLD, and `glslangValidator`. Download the same bootstrap
    APK version you installed on the phone.
 2. Open a terminal in the extracted folder. If you have a decrypted dump,

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [PC builder 0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1) - 2026-12-06
+
+- Refreshed the source download and quick-start guide for Android bootstrap 0.3.9, including Windows setup through WSL 2.
+- The same builder took 7m 36s with the 0.3.9 APK, down from 10m 44s with 0.3.8 on the same Ryzen 7 7700. The guest library and all 617 shaders were byte-identical. Compiled ZIPs must match the APK on the phone.
+- This is a source-only release. The builder code is unchanged from 0.1.0, and no new Android APK is required.
+
 ## [0.3.9](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.9) - 2026-12-06
 
 Android version code: `12`.

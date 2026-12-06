@@ -156,10 +156,10 @@ Use a Linux PC (or a Linux environment on Windows) with `uv`, Clang, LLD, and
 `glslangValidator`. For a PKG, also install a native C compiler (`cc`) and
 prepare a private `.grkeys` bundle using the local Vita3K instructions above.
 Use the same trusted ARM64 bootstrap APK that you install on the phone.
-Download the source archive from [PC builder v0.1.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0),
-extract it, and run the command from its root. This is a separate tool release,
-not an Android app update. The tool picks up the 0.3.9 build optimizations
-automatically when you pass the matching APK.
+Download the source archive from [PC builder v0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1),
+extract it, and run the command from its root. The builder uses the recipe in
+the APK you pass it. Both v0.1.0 and v0.1.1 pick up the faster 0.3.9 recipe
+when you pass the 0.3.9 APK.
 
 ```sh
 uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
