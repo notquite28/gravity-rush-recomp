@@ -1,65 +1,170 @@
 # Repository Guidelines
 
-## Project overview
+## Project Overview
 
-This is a native port of the PS Vita game *Gravity Rush* for Android and Windows. It compiles the original ARMv7 game logic ahead of time and replaces the Vita system APIs in native code. Work from your own legally obtained PCSA00011 01.01 dump. No emulator or interpreter ships with the port; Unicorn is for tests only.
+Native Android and Windows port of *Gravity Rush*. Translate the original ARMv7
+code ahead of time and replace Vita APIs with native implementations. Use an
+owned PCSA00011 version 01.01 dump. No emulator or interpreter ships with the
+game; Unicorn is a test dependency.
 
-## Architecture & data flow
+## Architecture & Data Flow
 
-- `recomp/` translates the decrypted ELF into C, a guest function table, and boot-time data patches. The host executes the compiled C. `rt_boot()` still maps the original ELF's segments into guest memory for data and starts the guest entry point on a guest thread.
-- Guest imports dispatch by NID to native Vita API implementations. The runtime asks the host for display, input, audio, and filesystem services through `runtime/platform.h`. The Android launcher stages the user's imported data and starts the selected native library in `:game`.
-- `shadertool/` translates GXP to hash-keyed SPIR-V and reflection JSON offline. GXM loads those files; it does not compile the game's shaders at runtime. Keep the generator, reflection metadata, and Vulkan bindings in sync when changing the shader ABI.
+- `recomp/` reads decrypted `eboot.bin.elf` and emits C, function tables, and boot
+  data patches. `runtime/core/boot.c` maps ELF data segments and starts guest
+  threads. Imports dispatch by NID through subsystem `RtExport` tables.
+- `runtime/platform.h` separates guest services from Android and SDL2 hosts.
+  Guest threads share memory but own separate `GuestCtx` and TLS state.
+- `shadertool/` translates GXP offline into hash-keyed SPIR-V and reflection JSON.
+  GXM consumes these together. Keep translator metadata, shader ABI, and Vulkan
+  bindings consistent; GXM does not compile game shaders during gameplay.
+- Standard Android packages separate 30/60 fps game libraries. The key-free
+  ARM64 bootstrap builds one selectable guest module on-device and caches game
+  code and shaders separately. `main.cpp` validates and loads that guest module
+  against the native host ABI before booting it in `:game`.
+- Launcher preferences become `gr_settings.txt`; `gr_env.txt` overrides them.
+  First-run setup is Import → Graphics → Controls → Ready. The in-game cog uses
+  a non-focusable `PopupWindow`, because ordinary overlay views do not render
+  reliably over the `NativeActivity` surface.
 
-## Key directories
+## Key Directories
 
-| Path | Start here when changing |
+| Path | Use |
 | --- | --- |
-| `recomp/`, `recomp/test/` | ARM/Thumb decoding, C emission, and instruction-level comparisons. |
-| `runtime/core/` | Guest boot, memory, imports, threads, files, and saves. |
-| `runtime/gxm/`, `shadertool/` | Vita graphics and shader translation. In GXM, `gxm_api.cpp` decodes guest calls, `gxm_vk_core.cpp` owns Vulkan setup and submission, and `gxm_vk_draw.cpp` records scenes and draws. |
-| `runtime/media/`, `runtime/input/` | Audio/video, controller, touch, and motion adapters. `media_all.c` includes media `.inc.c` files; don't compile them separately. |
-| `android/`, `desktop/` | Java launcher and NDK host; Windows SDL2 host. |
-| `tools/`, `meta/` | Patch generators, Ghidra metadata scripts, and technical notes. |
+| `recomp/`, `recomp/test/` | ARM/Thumb discovery, C emission, Unicorn comparisons. |
+| `runtime/core/` | Boot, imports, memory, threads, files, saves. |
+| `runtime/gxm/`, `shadertool/` | Graphics API decoding, Vulkan scenes/submission, shader translation. |
+| `runtime/media/`, `runtime/input/` | Audio/video and controller/touch/motion adapters. `media_all.c` includes `.inc.c` files; do not compile them separately. |
+| `android/app/src/main/` | Java launcher/menu, NDK host, importer, resources. |
+| `android/tools/` | Bootstrap staging, separate game/shader recipes, cache keys, payload audit, focused Java tests. |
+| `desktop/`, `tools/`, `meta/` | Windows SDL2 host, patch generators, analysis and dated test evidence. |
 
-## Development commands
+## Development Commands
 
-Stage matching analysis metadata under `meta/`. Run generation from the repo root using absolute paths for `elf` and `glslang`:
+Run from the root unless shown otherwise. Set absolute paths for `elf`, `glslang`,
+`kit`, and `cache`; keep private inputs and staging outside the checkout.
 
 ```sh
-python recomp/main.py --elf "$elf"                       # stock 30 fps into gen/
+python recomp/main.py --elf "$elf"
 python tools/patches60.py --only-60 --elf "$elf"
 python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 --out gen60s2
 (cd shadertool && python scan.py "$elf" && GLSLANG="$glslang" python build_all.py)
 ```
 
-- **Android:** `bash android/ci_build_arm64.sh /path/to/private-inputs` stages inputs, generates code and shaders, and verifies the signed APK. With inputs and outputs already staged, use `(cd android && bash ./gradlew assembleDebug -Pabis=arm64-v8a -Pbuild60=true)`. The dual build requires stock `gen/` plus `gen60s2/`; it does not package 120 fps. Install with `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` using the same signing key, then launch with `adb shell am start -n com.gravityport.app/.LauncherActivity`.
-- **Windows:** With MinGW-w64 and SDL2 set up, run `cmake -S . -B build -G Ninja -DGR_MAX_GEN_JOBS=2` and `cmake --build build --target grport`. Run `build/grport.exe --app APP_DIR --eboot ELF`. The empty function-table fallback can compile but cannot run the game.
-- **Lint:** No repo-wide lint command. `python lint_rbw.py` from `shadertool/` checks shader register reads; inspect its report.
+- Private standard Android: `bash android/ci_build_arm64.sh /absolute/private-inputs`.
+  With matching generated code/assets staged:
+  `(cd android && bash ./gradlew assembleDebug -Pabis=arm64-v8a -Pbuild60=true)`.
+  This still runs the native build. `-Pprebuilt=DIR` bypasses CMake and requires
+  the correct libraries under ABI subdirectories.
+- Bootstrap: stage with `python android/tools/stage_bootstrap.py --ndk
+  "$ANDROID_HOME/ndk/27.0.12077973" --capstone-python "$bindings" --out "$kit"
+  --cache "$cache"`, where `bindings` is the parent of the Capstone package.
+  Build with `(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")`.
+  Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or
+  non-ARM64 ABIs. See `BUILD.md` for complete staging prerequisites.
+- Audit: `python android/tools/verify_bootstrap_apk.py "$apk" "$kit"`, before and
+  after signing. Align before signing; verify certificate, package/version,
+  non-debuggability, and `zipalign -c -P 16 4 "$apk"` separately.
+- Windows: `cmake -S . -B build -G Ninja -DGR_MAX_GEN_JOBS=2`, then
+  `cmake --build build --target grport`; run
+  `build/grport.exe --app APP_DIR --eboot ELF` with MinGW-w64/SDL2 available.
+  The empty function-table fallback compiles but cannot run the game.
+- Lint: no repo-wide lint command. `(cd shadertool && python lint_rbw.py)` checks
+  shader register reads; inspect the report.
 
-## Code conventions & common patterns
+## Code Conventions & Common Patterns
 
-- Match nearby C, C++, Python, and Java. Guest addresses are 32-bit even on a 64-bit host. Use the `GuestCtx` memory helpers and explicit guest layouts, never host pointers in guest structs. Import adapters use `ARG` and `RET` for integer ABI values; match the import's actual FP calling convention.
-- Register Vita imports in the subsystem's sentinel-terminated `RtExport` table. Keep platform details behind `platform.h`. Guest threads share memory but have separate `GuestCtx` and TLS. GXM scene recording is thread-local; display callbacks wait for GPU completion.
-- Android launcher preferences feed `gr_settings.txt`; the game reads `gr_env.txt` last for local overrides. Keep blocking imports off the UI thread and publish results back to the live Activity. Driver selection applies on the next Play.
-- Change generators, not `gen*/`, and keep the input ELF unchanged. FPS changes belong in the verified patch pipeline (`meta/timing.md`, `tools/patches60.py`); scale per-frame constants separately from elapsed-time values.
+- Match nearby C, C++, Python, and Java formatting; do not introduce a framework
+  or alternate convention for a local change.
+- Guest addresses/layouts stay 32-bit on 64-bit hosts. Use `GuestCtx` memory
+  helpers, not host pointers in guest structs. Import adapters use `ARG`/`RET`;
+  respect the import's actual FP ABI and AAPCS argument alignment.
+- Register imports in sentinel-terminated `RtExport` arrays. Keep platform
+  dependencies behind `platform.h`. GXM recording is thread-local; display
+  callbacks wait for GPU completion.
+- Keep import/build/download work off the UI thread. Deliver results to the
+  current live Activity, not a destroyed instance. Preserve worker state across
+  recreation; honor cancellation before publishing files or launching.
+- Validate temporary output before publishing it. Cache hashes cover inputs,
+  recipes, and contracts, not timestamps or APK versions. Bump
+  `GR_GUEST_ABI_VERSION` in `runtime/guest_host_abi.h` for incompatible exported
+  symbols/layouts/loader protocols, not ordinary host implementation changes.
+  Update `runtime/gxm/SHADER_ABI.md` for shader contract changes.
+- Fix generators, not `gen*/` or the input ELF. FPS patches belong in
+  `tools/patches60.py`; distinguish per-frame constants from elapsed time.
+- Keep failures visible and cleanup partial output. Do not silently replace a
+  missing FPS library with another variant. `android/package_apk.sh` has such
+  fallbacks and cannot verify a dual-rate build.
 
-## Important files
+## Important Files
 
-- `runtime/guest.h`, `runtime/core/rt_export.h`, `runtime/core/boot.c`: guest ABI, import adapters, and startup. `DESIGN.md` explains the contracts; prefer current source for details.
-- `runtime/gxm/SHADER_ABI.md`: shader bindings and reflection contract. `recomp/README.md`: emitter interface and generation options.
-- `CMakeLists.txt`, `android/app/build.gradle`, `android/app/src/main/cpp/CMakeLists.txt`: active build configuration. `LauncherActivity.java` and native `main.cpp` under `android/app/src/main/` are the Android entry points; `desktop/main.c` is the Windows entry point.
-- `android/ci_build_arm64.sh` and `.github/workflows/android.yml` package the private standard APK. `.github/workflows/android-bootstrap.yml`, `android/tools/stage_bootstrap.py`, and `android/tools/verify_bootstrap_apk.py` build and audit the key-free ARM64 candidate. Don't use `android/package_apk.sh` to verify FPS variants; it can substitute libraries under missing variant names.
+- `runtime/guest.h`, `runtime/guest_host_abi.h`, `runtime/core/rt_export.h`,
+  `runtime/core/boot.c`: guest execution and import contracts.
+- `runtime/gxm/gxm_api.cpp`, `gxm_vk_core.cpp`, `gxm_vk_draw.cpp`: call decoding,
+  Vulkan setup/submission, scene/draw recording. Paths are under `runtime/gxm/`.
+- `android/app/src/main/java/com/gravityport/app/LauncherActivity.java`,
+  `MainActivity.java`, `GameBuild.java`, `GameBuildCache.java`,
+  `GameBuildTransfer.java`, `BootstrapReleaseCheck.java`, `BootstrapUpdate.java`:
+  setup, menu, build lifecycle, compatibility, transfer, and in-place updates.
+  Check update size, digest, package, version, and signer before handing the
+  APK to Android's user-confirmed installer.
+- `android/app/src/main/cpp/main.cpp`, `platform_android.cpp`, `desktop/main.c`:
+  native entry points and platform services.
+- `CMakeLists.txt`, `android/app/build.gradle`,
+  `android/app/src/main/cpp/CMakeLists.txt`: active build configuration.
+- `README.md`, `BUILD.md`: current usage/build instructions. `PROGRESS.md` and
+  `meta/fps60_status.md`: dated evidence and limits. Historical analysis in
+  `DESIGN.md`/`meta/` does not override current source or device observations.
 
-## Runtime/tooling preferences
+## Runtime/Tooling Preferences
 
-Use C11/C++17, CMake and Ninja, Python 3 with Capstone for recompilation, and glslang for shaders. There is no Node or Bun toolchain. GXM needs volk and Vulkan-Headers; media uses FAAD2 via `tools/fetch_aac.ps1`. For Android use the Gradle wrapper, JDK 21, SDK 35, build-tools 35.0.0, NDK 27.0.12077973, and CMake 3.31.6.
+Use C11/C++17, CMake/Ninja, Python 3 with Capstone, and glslang. Bootstrap staging
+requires Python 3.12+, GNU `ar`, and `patchelf`. No Node/Bun project toolchain.
+Android uses the Gradle wrapper, JDK 21, Java source level 17, SDK 35, build-tools
+35.0.0, NDK 27.0.12077973, and CMake 3.31.6. Dependencies include volk,
+Vulkan-Headers, and FAAD2 via `tools/fetch_aac.ps1`; bootstrap packages are pinned
+in `android/tools/bootstrap-termux.lock`.
 
-Keep game dumps, game licenses, keys, keystores, generated game code and metadata, translated game shaders, and private logs out of commits and releases. Do not commit APKs. Only the audited key-free bootstrap is eligible for a public binary release, subject to the redistribution terms in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Do not publish or dispatch builds without authorization.
+- Never commit dumps, licenses, keys, keystores, generated game code/metadata,
+  translated game shaders, APKs, compiled-build ZIPs, saves, or private logs.
+- Only the audited key-free bootstrap is eligible for public binary release.
+  The standard APK contains private material. Obtain authorization before
+  publishing, dispatching CI, installing, or manipulating a device.
+- Preserve data with same-signer, same-package updates and increasing release
+  version codes. Do not uninstall or clear storage to bypass a signing/cache
+  problem. Compare `assets/game-build-keys.json` before promising cache reuse.
+- Public binaries need matching source/build scripts and dependency source
+  access under `THIRD_PARTY_NOTICES.md`, including FAAD2 and libiconv with its
+  matching Termux recipe. Assets may be consolidated; do not remove source
+  access just to reduce release clutter. Never publish private compiled exports.
 
 ## Testing & QA
 
-- **Recompiler:** Use `python recomp/main.py --elf "$elf" --only HEXADDR --out "$scratch/gen"` and inspect `recomp_stats.json`. `--only` can remove old chunks in the output directory, so use scratch. The Windows/MinGW `recomp/test/difftest.py` harness compares with Unicorn; scope `insn` using `--n-funcs` and inspect its results, not just the exit code. For FPS patches, require zero rejected patches and replay the affected scene; the stock ELF is not an oracle for changed timing.
-- **Runtime:** Build the touched `rt_*` target for compile checks. For behavior, use `runtime/media/test/` (`media_test input` or a bounded decode) or the Windows/MinGW standalone `runtime/gxm/` build (`gxm_test --frames 21` for pixel checks). Compile the three test shaders in `runtime/gxm/test/shaders/` with glslang first; CMake doesn't generate them.
-- **Shaders and Android:** Check `shadertool/out/manifest.json` for a nonzero count with all shaders translated. APK CI verifies packaging, not gameplay. On device, replay the affected scene at matched settings. Check startup `fps=` for the selected binary, `PERF fps:` for presentation rate, and `Vulkan driver:` for the actual driver. A loader-open line is not driver proof. Preserve saves and keep captures to the minimum needed.
-
-There is no unified test runner or coverage threshold. Run the smallest check that exercises the change and report what you verified.
+- No unified runner or coverage threshold. Run the smallest checks covering the
+  change after the final edit and report exactly what passed and what was not
+  exercised. Packaging checks do not prove gameplay.
+- Recompiler: generate into scratch with `python recomp/main.py --elf "$elf"
+  --only HEXADDR --out "$scratch/gen"` and inspect `recomp_stats.json`.
+  `--only` can delete old output chunks. The MinGW/Unicorn harness supports
+  `python recomp/test/difftest.py insn --n-funcs 20`; inspect mismatch results,
+  not just exit status. Follow its platform/toolchain requirements.
+- Runtime: compile the touched `rt_*` target. Use bounded `media_test` input/decode
+  checks or standalone `gxm_test --frames 21` for pixels. Compile the three
+  shaders in `runtime/gxm/test/shaders/` first; CMake does not generate them.
+- Android: `DeviceSensorsTest.java` has a Java `main`; compile it together with
+  `DeviceSensors.java` into scratch. `GameBuildTransferTest.run(Context)` needs
+  an Android instrumentation wrapper; no checked-in generic runner exists.
+  Verify changed UI on an actual Android surface, not source assertions.
+- Shader generation: require a nonzero manifest count and all shaders translated.
+  FPS patches require zero rejects plus affected-scene replay. Stock ELF
+  behavior is not an oracle for intentionally changed timing.
+- On device, check `fps=` for selected mode, `PERF fps:` for presentation, and
+  `Vulkan driver:` for actual driver. A loader-open line is not driver proof;
+  host FPS alone does not establish applied guest patches. Compare matching
+  visual landmarks at matched settings and exclude loading/input waits.
+- Bootstrap 0.3.8 fixes the two measured 60 fps opening intervals. Recommend
+  30 fps on earlier releases for original opening timing. The
+  [Retroid replay](meta/fps60_status.md) does not verify physics or other
+  cutscenes.
+- Preserve saves, keep captures short and private, and ask the user for physical
+  input when injected touches do not advance the scene. Do not repeatedly poll
+  screenshots or interrupt the device after handing it back.
