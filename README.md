@@ -6,9 +6,10 @@
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/status-work%20in%20progress-orange">
-  <img alt="platforms" src="https://img.shields.io/badge/platforms-Android%20arm64%20%7C%20Windows-blue">
+  <a href="PROGRESS.md"><img alt="Status: playable, in development" src="https://img.shields.io/badge/status-playable%2C%20in%20development-orange"></a>
+  <a href="#status"><img alt="Platforms: Android ARM64; experimental Windows build from source" src="https://img.shields.io/badge/platforms-Android%20ARM64%20%2F%20Windows%20experimental-blue"></a>
   <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0--or--later-green">
+  <a href="https://playported.com/ports/3107-gravity-rush/"><img alt="Listed on PlayPorted" src="https://playported.com/badge.svg"></a>
 </p>
 
 ---
