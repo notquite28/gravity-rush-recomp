@@ -1,7 +1,11 @@
 """Generate, compile and link the on-device guest library."""
+import os
 import re
 import shutil
+import signal
+import subprocess
 import sys
+import time
 
 from build_device_common import BuildError, progress, read_json, require_executable, run
 
@@ -39,17 +43,22 @@ def merge_shard(stock, patched):
     return ''.join(out), changed
 
 
-def recompile(step, rate, command, cwd, env):
-    progress(step, f'Finding game functions for {rate} fps')
+def recompile(command, cwd, env):
+    step, rate = 3, 30
+    progress(step, 'Finding game functions for 30 fps')
 
     def report(line):
+        nonlocal step, rate
+        if line.startswith('Reusing stock discovery for patched variant:'):
+            step, rate = 4, 60
+            progress(step, 'Reusing game function discovery for 60 fps')
         count = re.match(r'  (\d+)/(\d+)  ', line)
         if count:
             index, total = map(int, count.groups())
             done = index + 1
             progress(step, f'Translating {rate} fps game functions ({done:,} of {total:,} complete)', done, total)
 
-    run(f'Recompile {rate} fps guest', command, cwd, env, on_line=report)
+    run('Recompile dual-rate guest', command, cwd, env, on_line=report)
 
 
 def generate(args, env):
@@ -72,8 +81,8 @@ def generate(args, env):
                '--per-file', str(FUNCTIONS_PER_SHARD)]
     gen = args.work / 'gen'
     patched = args.work / 'gen60'
-    recompile(3, 30, command + ['--out', gen], args.work, env)
-    recompile(4, 60, command + ['--out', patched, '--patches', patches, '--stage', '2'], args.work, env)
+    recompile(command + ['--out', gen, '--patched-out', patched, '--patches', patches,
+                         '--stage', '2'], args.work, env)
     progress(5, 'Combining shared 30 and 60 fps code')
     shards = sorted(gen.glob('gen_*.c'))
     stats = read_json(gen / 'recomp_stats.json')['stats']
@@ -110,15 +119,39 @@ def compile_game(args, env, sources):
     command = [clang, '--no-default-config', '--target=' + TARGET, '--sysroot=' + str(sysroot),
                '-resource-dir', resource, '-std=gnu11', '-O1', '-g0', '-w', '-fPIC', '-fwrapv',
                '-fno-strict-aliasing', '-DGUEST_HAVE_FP=1', '-I', args.tools / 'runtime']
-    objects = []
-    total = len(sources)
+    objects = [source.stem + '.o' for source in sources]
+    total = len(objects)
+    pending = iter(zip(sources, objects))
+    running = {}
+    done = 0
     progress(6, f'Compiling native game code (0 of {total} files complete)', 0, total)
-    for i, source in enumerate(sources, 1):
-        # Relative object names keep the linker response file independent of path quoting.
-        obj = source.stem + '.o'
-        run(f'Compile {source.name}', command + ['-c', source, '-o', obj], args.work, env)
-        objects.append(obj)
-        progress(6, f'Compiling native game code ({i} of {total} files complete)', i, total)
+    try:
+        while done < total:
+            # Bound memory and keep the linker input order independent of completion order.
+            while len(running) < 2 and (job := next(pending, None)) is not None:
+                source, obj = job
+                child = subprocess.Popen(command + ['-c', source, '-o', obj],
+                                         cwd=args.work, env=env, start_new_session=True)
+                running[child] = source
+            for child, source in tuple(running.items()):
+                status = child.poll()
+                if status is None:
+                    continue
+                del running[child]
+                if status:
+                    raise BuildError(f'Compile {source.name}: clang exited with status {status}')
+                done += 1
+                progress(6, f'Compiling native game code ({done} of {total} files complete)', done, total)
+            if running and (len(running) == 2 or done + len(running) == total):
+                time.sleep(0.05)
+    finally:
+        for child in running:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        for child in running:
+            child.wait()
     return objects
 
 
@@ -150,6 +183,11 @@ def build(args, env):
     require_executable(args.native_dir / 'libgr_lld.so')
     if not (args.native_dir / 'libgravityport.so').is_file():
         raise BuildError('missing libgravityport.so in --native-dir')
-    objects = compile_game(args, env, generate(args, env))
+    start = time.monotonic()
+    sources = generate(args, env)
+    print(f'Generate dual-rate guest: {time.monotonic() - start:.1f}s', flush=True)
+    start = time.monotonic()
+    objects = compile_game(args, env, sources)
+    print(f'Compile native guest with two workers: {time.monotonic() - start:.1f}s', flush=True)
     progress(6, 'Linking the native game library')
     shutil.move(link_game(args, env, objects), args.output / 'game.so')

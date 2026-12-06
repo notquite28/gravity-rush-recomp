@@ -2,6 +2,13 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Bootstrap 0.3.9
+
+Android version code 12. The game build shares function discovery between
+30 and 60 fps and runs at most two Clang workers. The optimized Retroid build
+booted at the selected 60 fps. Updating from 0.3.8 requires one guest rebuild
+while reusing compatible shaders. No full optimized OnePlus build was timed.
+
 ## Bootstrap 0.3.8
 
 Android version code 11. The 60 fps timing patch fixes the two measured opening
@@ -44,9 +51,11 @@ inputs and built both frame rates plus all 617 shaders. These are single runs.
 
 | Device | Time | What was timed |
 | --- | ---: | --- |
-| Ryzen 7 7700, Linux | 10m 44s | Build the shared guest and translate shaders. Writing the two ZIPs took another 4s. |
+| Ryzen 7 7700, Linux, bootstrap 0.3.8 recipe | 10m 44s | Build the shared guest and translate shaders. Writing the two ZIPs took another 4s. |
+| Same PC, bootstrap 0.3.9 recipe | 7m 36s | Same dump and PC builder. The optimized recipe took 29% less build time. ZIP packaging took another 4s. |
 | OnePlus | About 47m 12s | First Play with an empty cache until the build log recorded completion. Second Play reused both cache entries. |
 | Retroid Pocket 6, earlier bootstrap | About 22m | An earlier cold, dual-rate build. Different device and build, not a controlled comparison. |
+| Retroid Pocket 6, optimized test APK | 15m 18s | One cold build with shared discovery and two Clang workers. Built both rates and all 617 shaders. |
 
 The PC took about one quarter of the OnePlus time in this run. PKG decryption,
 USB transfer, and ZIP import were not included in that comparison. The PC-built
@@ -54,14 +63,25 @@ cache imported on the OnePlus and presented frames about 15 seconds after Play
 at the selected 60 fps, without rebuilding. The PC PKG path was checked for
 invalid arguments, license size, and key bundles; a real PKG was not built end
 to end in this run.
+The 0.3.9 PC build produced a byte-identical guest and shader files compared
+with the 0.3.8 PC archive tested on the OnePlus. The compiled ZIP records the new
+game cache key and must be imported on a matching Android build.
 
 The recipe translates the guest separately for each frame rate, then merges
 the results before native compilation. The OnePlus build logged 21,014 shared
 functions and 100 mode-dependent functions. The merged library compiled in
 88 translation units, one at a time. Building both variants adds translation
 work, but the earlier 22-minute Retroid build also supported both modes. The
-tests did not record per-stage wall times or CPU clocks on the phones, so they
-do not explain the gap. Switching frame rates does not invalidate either cache.
+tests did not capture comparable CPU clock and thermal traces, so they do not
+explain the OnePlus gap. Switching frame rates does not invalidate either cache.
+
+The optimized Retroid build reused stock discovery for the 60 fps pass, then
+compiled the 88 native files with at most two Clang workers. Generation took
+5m 45s and native compilation took 8m 19s. The patched C and boot patches
+matched independent discovery byte for byte, and the Retroid booted the new
+cache at 60 fps on the Qualcomm System driver. The run was about seven minutes
+shorter than the historical Retroid build. The changes ran together, so this
+does not isolate either change's contribution.
 
 ## Intermittent rendering issues
 

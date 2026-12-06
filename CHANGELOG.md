@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [0.3.9](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.9) - 2026-12-06
+
+Android version code: `12`.
+
+- Faster first Play. Android builds both frame rates using one function discovery pass and two compiler workers. A Retroid Pocket 6 cold build took 15m 18s, compared with about 22m on an earlier build. Both frame rates and all 617 shaders are still built.
+- The same Linux PC builder v0.1.0 took 7m 36s with the 0.3.9 APK, down from 10m 44s with 0.3.8 on a Ryzen 7 7700. Use the same APK version on the PC and phone.
+- Install over 0.3.8 to keep imported game data, settings, and saves. First Play automatically rebuilds the guest library once and reuses a compatible shader cache.
+
 ## [PC builder 0.1.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0) - 2026-12-06
 
 - Added a Linux desktop builder for private Android bootstrap import ZIPs. Use an owned PKG and matching license with a local key bundle, or start from an already decrypted dump. Run it with `uv` and import the ZIPs before the first Play to skip compilation on the phone.

@@ -54,7 +54,7 @@ Build the APK on a Linux host without a game dump, private importer header, anal
 
 This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
 
-Bootstrap 0.3.8 uses Android version code 11. Update in place with the same
+Bootstrap 0.3.9 uses Android version code 12. Update in place with the same
 signing certificate to retain game data, saves, settings, imported drivers, and
 compatible cached builds. Do not uninstall or clear app data.
 
@@ -125,6 +125,12 @@ The staging script downloads or reuses checksum-pinned packages listed in `andro
 
 The first **Play** builds the shared 30/60 fps game library and translates the shaders. Keep the launcher open until the game starts. Switching frame rates uses the same output. APK updates reuse each compatible part separately: a shader update can translate shaders without recompiling the game, and a guest code or timing update can rebuild the library without translating unchanged shaders. Output and `last-build.log` live under app-private `files/game-build/`. The phone does not need Termux.
 
+The 0.3.9 build reuses function discovery for both rates and compiles two C
+files at a time. The first **Play** after updating from 0.3.8 automatically
+rebuilds the guest library once. If your shader cache is compatible, the
+launcher shows **Updating the game library; reusing shaders**. To skip that
+rebuild, import a compiled ZIP made with the 0.3.9 APK before pressing **Play**.
+
 First-time imports continue through **Import → Graphics → Controls → Ready**, with settings saved at each step. You can close the guide and resume it later. Existing installations keep their saved settings and go straight to the launcher. **Run setup guide** under **App** starts it again without changing your choices.
 
 The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under Graphics, and performance logging is under App.
@@ -152,7 +158,8 @@ prepare a private `.grkeys` bundle using the local Vita3K instructions above.
 Use the same trusted ARM64 bootstrap APK that you install on the phone.
 Download the source archive from [PC builder v0.1.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0),
 extract it, and run the command from its root. This is a separate tool release,
-not an Android app update. It has been tested with bootstrap 0.3.8.
+not an Android app update. The tool picks up the 0.3.9 build optimizations
+automatically when you pass the matching APK.
 
 ```sh
 uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
@@ -260,8 +267,8 @@ python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
 Set `kit`, `keystore`, and the output location to your local paths. The output
 directory must exist. The payload audit rejects unexpected files and compares
 the packaged importer byte for byte against the staged key-free library.
-Confirm package `com.gravityport.app.bootstrap`, version name `0.3.8`, version
-code `11`, ARM64 ABI, and the expected signing certificate before distributing.
+Confirm package `com.gravityport.app.bootstrap`, version name `0.3.9`, version
+code `12`, ARM64 ABI, and the expected signing certificate before distributing.
 Compare `assets/game-build-keys.json` against the prior release before promising
 cache reuse. Verify a SHA-256 checksum after copying the final APK.
 

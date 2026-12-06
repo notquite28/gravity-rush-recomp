@@ -54,9 +54,10 @@ with improvements the Vita couldn't do.
 
 ## Status
 
-- The bootstrap version is **0.3.8**, Android version code **11**. Install over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
+- The latest Android bootstrap is **0.3.9**, version code **12**. Install updates over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
 - The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. 0.3.8 restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Use 30 fps on builds through 0.3.7 to avoid the opening speedup. See [the timing investigation](meta/fps60_status.md).
+- 0.3.9 shortens the first build by sharing function discovery and compiling two C files at a time. The [Retroid cold build](PROGRESS.md#pc-and-phone-build-times) took 15m 18s, down from about 22m in an earlier run. The PC builder uses the same faster recipe when given the 0.3.9 APK.
 - 120 fps remains experimental and is not in either current dual-rate Android build.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
@@ -72,12 +73,58 @@ To import a PKG without a `.grkeys` file, select the package and matching licens
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
-## Android setup and controls
+## Quick start
 
-Install the bootstrap APK without uninstalling an existing copy if you want to
-keep its data. On a new installation, follow **Import → Graphics → Controls →
-Ready** using your own supported dump. Start with 30 fps and the System driver.
-Lower the internal resolution if performance is poor.
+You need your own copy of *Gravity Rush*, PCSA00011 version 01.01. Both
+options below use the same [Android bootstrap APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.9).
+Install `gravity-rush-bootstrap-arm64.apk` on the phone. If you're updating,
+install it over the existing app. Don't uninstall or clear its data.
+
+### Phone only: build on first Play
+
+1. Copy your decrypted dump ZIP to the phone, or copy your `.pkg` and matching
+   `work.bin`. Open the app and choose **I have a decrypted ZIP** or
+   **Import PKG + license**.
+2. Select your files. If using a PKG without a local key bundle, tap
+   **Download Vita3K sources and import**. Then finish the setup guide.
+3. Tap **Play**. The first build can take a while. Later launches skip the
+   build, and switching between 30 and 60 fps reuses the same cache.
+
+### PC and phone: build on PC, then import
+
+On Windows, use [WSL 2 with Ubuntu](https://learn.microsoft.com/windows/wsl/install).
+Open the Ubuntu terminal and follow the Linux steps below, including installing
+the Linux versions of the tools inside Ubuntu. Extract the source and build
+under your Ubuntu home folder, not `/mnt/c`, for faster file access. The PC
+builder does not run directly in PowerShell. WSL 2 has not been tested end to end.
+
+1. In your Linux environment, extract the [PC builder source archive](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0).
+   Install `uv`, Clang, LLD, and `glslangValidator`. Download the same bootstrap
+   APK version you installed on the phone.
+2. Open a terminal in the extracted folder. If you have a decrypted dump,
+   point `--dump` to the **folder** containing `eboot.bin.elf`,
+   `Gravite.psarc`, and `args.txt`. Choose a new output folder.
+
+   ```sh
+   uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
+     --apk /path/to/gravity-rush-bootstrap-arm64.apk \
+     --dump /path/to/decrypted-game \
+     --out /path/to/gr-pc-build
+   ```
+
+   If you have a `.pkg` and `work.bin` instead, see the
+   [PKG command and local key setup](BUILD.md#build-the-bootstrap-cache-on-a-pc).
+3. Copy `decrypted-dump.zip` and `compiled-build.zip` from the output folder to
+   the phone. Import `decrypted-dump.zip` through **I have a decrypted ZIP**
+   and finish setup. If the game data is already imported, skip this ZIP.
+4. Before pressing Play, open **Saves & data → Import compiled build ZIP** and
+   choose `compiled-build.zip`. Once the app says the build is ready, tap **Play**.
+   A compatible cache skips compilation on the phone. Keep both ZIPs private.
+
+To play natively on Windows rather than prepare an Android cache, see the
+[Windows build instructions](BUILD.md#manual-generation-and-windows).
+
+## Android updates and controls
 
 Use **App → Check for updates** to download and confirm future updates in
 Android's installer. Bootstrap 0.3.6 and earlier users can download the latest
@@ -85,8 +132,8 @@ APK manually and install it in place. See [Update in place](BUILD.md#update-in-p
 
 The launcher has **Graphics**, **Controls**, **Saves & data**, and **App** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
-under App reopens the guide without resetting your choices. The first Play
-builds game code and shaders offline; later launches reuse compatible output.
+under App reopens setup without resetting your choices. Start with 30 fps and
+the System driver. Lower internal resolution if performance is poor.
 
 Tap the **settings cog in the top-right corner**. Recenter and Share log
 are inside that menu rather than separate floating buttons. The cog stays
@@ -101,10 +148,6 @@ bootstrap release. Import the game data separately and transfer saves through
 the save controls. Compiled ZIPs contain game-derived native code; keep them
 private and import only trusted exports. See [BUILD.md](BUILD.md) for import,
 transfer, driver, and performance instructions.
-
-To skip Android compilation, download the [PC builder source release](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.0)
-and follow the [Linux build instructions](BUILD.md#build-the-bootstrap-cache-on-a-pc).
-It builds private import ZIPs from your own game. It does not replace the Android APK.
 
 
 ---
