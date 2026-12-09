@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Android can import decrypted Vita3K+ saves directly. Before replacing the current save, the importer checks slot metadata and game file headers for format and length, and rejects ZIPs containing multiple saves.
+
 ## [PC builder 0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1) - 2026-12-06
 
 - Refreshed the source download and quick-start guide for Android bootstrap 0.3.9, including Windows setup through WSL 2.

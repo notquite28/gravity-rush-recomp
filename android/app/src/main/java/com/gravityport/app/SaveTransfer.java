@@ -11,6 +11,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -24,14 +26,17 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Save import / export. The game's save lives in <files>/save/: data0000.bin, data0020.bin (game-written, identical on the Vita and Vita3K),
- * sce_sys/slot<N>.bin (our per-slot params) and/or sce_sys/sdslot.dat (Vita / Vita3K: all slot params in one file; the runtime reads it directly).
- * Import accepts a Vita3K / Vita savedata folder (ux0:user/00/savedata/PCSA00011, or any parent / the "save" folder of this port) or a .zip of it.
- * Only files matching the whitelist below are copied (no path traversal possible); the old save folder is moved to save_backup_<time>/ first.
+ * Import accepts decrypted Vita/Vita3K savedata and port exports. Vita3K+ slot
+ * sidecars are installed as sce_sys/slot<N>.bin. Only files needed by the game
+ * are staged, and the current save is backed up after validation.
  */
 final class SaveTransfer {
-    private static final Pattern DATA = Pattern.compile("data\\d{4}\\.bin", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SLOTBIN = Pattern.compile("slot\\d+\\.bin", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DATA = Pattern.compile("data00[01]\\d\\.bin");
+    private static final Pattern SLOTBIN = Pattern.compile("slot\\d+\\.bin");
+    private static final Pattern SIDECAR = Pattern.compile("slotparam_\\d+\\.bin");
+    private static final int SLOT_COUNT = 20; // game load list; data0020.bin is auxiliary
+    private static final int SLOT_SIZE = 0x34c;
+    private static final String UNREADABLE = "Choose a decrypted Vita3K/Vita3K+ save or a Gravity Rush Recomp export, not a raw Vita backup.";
 
     private SaveTransfer() {
     }
@@ -112,121 +117,186 @@ final class SaveTransfer {
         return p.substring(p.lastIndexOf('/') + 1);
     }
 
-    /** Relative path inside the save folder ("data0000.bin", "sce_sys/sdslot.dat"), or null if the entry is not a save file under base. */
-    private static String rel(String path, String base) {
-        if (!path.regionMatches(true, 0, base, 0, base.length())) {
-            return null;
+    private static Map<String, Entry> selectSave(List<Entry> all) throws IOException {
+        Map<String, Map<String, Entry>> roots = new HashMap<>();
+        for (Entry e : all) {
+            String path = e.path().replace('\\', '/');
+            String name = baseName(path).toLowerCase(Locale.ROOT);
+            String root = dirName(path);
+            if (root.toLowerCase(Locale.ROOT).endsWith("/sce_sys/") || root.equalsIgnoreCase("sce_sys/")) {
+                if (!name.equals("sdslot.dat") && !SLOTBIN.matcher(name).matches()) continue;
+                root = root.substring(0, root.length() - "sce_sys/".length());
+                name = "sce_sys/" + name;
+            } else if (!DATA.matcher(name).matches() && !name.equals("data0020.bin") && !SIDECAR.matcher(name).matches()) {
+                continue;
+            }
+            Map<String, Entry> entries = roots.computeIfAbsent(root, key -> new HashMap<>());
+            if (entries.putIfAbsent(name, e) != null) {
+                throw new IOException("Duplicate save file: " + name);
+            }
         }
-        String r = path.substring(base.length());
-        String n = baseName(r);
-        if (r.equals(n) && DATA.matcher(n).matches()) {
-            return n.toLowerCase(Locale.US);
+        Map<String, Entry> selected = null;
+        for (Map<String, Entry> entries : roots.values()) {
+            if (entries.keySet().stream().noneMatch(name -> DATA.matcher(name).matches())) continue;
+            if (selected != null) {
+                throw new IOException("This selection contains more than one save. Pick one savedata folder or a ZIP containing only that save.");
+            }
+            selected = entries;
         }
-        if (r.length() == "sce_sys/".length() + n.length() && r.regionMatches(true, 0, "sce_sys/", 0, 8)
-                && (n.equalsIgnoreCase("sdslot.dat") || SLOTBIN.matcher(n).matches())) {
-            return "sce_sys/" + n.toLowerCase(Locale.US);
+        if (selected == null) throw new IOException("No Gravity Rush save data found. " + UNREADABLE);
+        return selected;
+    }
+
+    private static long copySaveFile(Entry entry, File dst, byte[] buf) throws IOException {
+        try (InputStream in = entry.open(); OutputStream out = new FileOutputStream(dst)) {
+            if (in == null) throw new IOException("Cannot open " + dst.getName() + ".");
+            long size = 0;
+            for (int n; (n = in.read(buf)) != -1; ) {
+                size += n;
+                if (size > 64L * 1024 * 1024) throw new IOException("File too large: " + dst.getName());
+                out.write(buf, 0, n);
+            }
+            return size;
         }
-        return null;
+    }
+
+    private static final int SAVE_HEADER_SIZE = 16;
+    private static final byte[] EMPTY_TABLE_SLOT = new byte[SLOT_SIZE];
+
+    private static boolean tableSlotIsUsed(RandomAccessFile table, int id, long base) throws IOException {
+        table.seek(0x200L + id);
+        boolean used = table.readUnsignedByte() != 0;
+        if (!hasSlotIdentity(table, base)) {
+            if (used) throw new IOException("Slot " + id + " has invalid save info. " + UNREADABLE);
+        } else if (!used) {
+            // The port runtime checks the slot contents, not the table's used flag.
+            table.seek(base);
+            table.write(EMPTY_TABLE_SLOT);
+        }
+        return used;
+    }
+
+    private static boolean hasSlotIdentity(RandomAccessFile slot, long base) throws IOException {
+        // Match the runtime's Vita3K table check: a used slot has a title or year.
+        slot.seek(base + 4);
+        if (slot.readUnsignedByte() != 0) return true;
+        slot.seek(base + 0x30c);
+        return slot.readUnsignedShort() != 0;
+    }
+
+    private static boolean validSlotFile(File file) throws IOException {
+        try (RandomAccessFile slot = new RandomAccessFile(file, "r")) {
+            if (slot.length() != SLOT_SIZE || !hasSlotIdentity(slot, 0)) return false;
+            slot.seek(0);
+            if (slot.readInt() == 0) return true;
+            slot.seek(0x31c);
+            // The runtime normalizes legacy and Vita3K+ status values, but not a marked port slot.
+            return slot.readLong() != 0x4752534c4f543200L; // "GRSLOT2\0"
+        }
+    }
+
+    private static String stageSave(Map<String, Entry> entries, File stage) throws IOException {
+        byte[] buf = new byte[65536];
+        File sys = new File(stage, "sce_sys");
+        if (!sys.mkdir()) throw new IOException("Could not prepare the imported save.");
+        File tableFile = new File(sys, "sdslot.dat");
+        Entry tableEntry = entries.get("sce_sys/sdslot.dat");
+        int count = 0, slots = 0;
+        long bytes = 0;
+        boolean readableTable = false;
+        if (tableEntry != null) {
+            long size = copySaveFile(tableEntry, tableFile, buf);
+            try (RandomAccessFile table = new RandomAccessFile(tableFile, "r")) {
+                readableTable = size >= 0x400 && table.readInt() == 0x5344534c; // "SDSL"
+            }
+            if (readableTable) {
+                count++;
+                bytes += size;
+            } else {
+                Files.delete(tableFile.toPath());
+            }
+        }
+        try (RandomAccessFile table = readableTable ? new RandomAccessFile(tableFile, "rw") : null) {
+            long tableSize = table == null ? 0 : table.length();
+            for (int id = 0; id < SLOT_COUNT; id++) {
+                String slotName = "slot" + id + ".bin";
+                Entry entry = entries.get("sce_sys/" + slotName);
+                long tableOffset = 0x400L + id * 0x400L;
+                boolean tableCoversSlot = tableSize >= tableOffset + SLOT_SIZE;
+                if (entry == null && !tableCoversSlot) entry = entries.get("slotparam_" + id + ".bin");
+                if (entry != null) {
+                    File slot = new File(sys, slotName);
+                    bytes += copySaveFile(entry, slot, buf);
+                    if (!validSlotFile(slot)) throw new IOException("Slot " + id + " has invalid save info. " + UNREADABLE);
+                    count++;
+                } else if (!tableCoversSlot || !tableSlotIsUsed(table, id, tableOffset)) {
+                    continue;
+                }
+
+                String dataName = String.format(Locale.ROOT, "data%04d.bin", id);
+                Entry dataEntry = entries.get(dataName);
+                if (dataEntry == null) throw new IOException("Slot " + id + " is missing " + dataName + ".");
+                File data = new File(stage, dataName);
+                long size = copySaveFile(dataEntry, data, buf);
+                try (RandomAccessFile payload = new RandomAccessFile(data, "r")) {
+                    if (size < SAVE_HEADER_SIZE || payload.readInt() != 0x6767644c) { // "ggdL"
+                        throw new IOException(dataName + " is not readable Gravity Rush save data. " + UNREADABLE);
+                    }
+                    // The little-endian length at +8 includes the header. Allow trailing bytes.
+                    payload.seek(8);
+                    long declaredSize = Integer.toUnsignedLong(Integer.reverseBytes(payload.readInt()));
+                    if (declaredSize <= SAVE_HEADER_SIZE) throw new IOException(dataName + " has an invalid save length.");
+                    if (declaredSize > size) throw new IOException(dataName + " is truncated.");
+                }
+                count++;
+                slots++;
+                bytes += size;
+            }
+        }
+        if (slots == 0) throw new IOException("No readable Gravity Rush save slot found. " + UNREADABLE);
+
+        Entry auxiliary = entries.get("data0020.bin");
+        if (auxiliary != null) {
+            File dst = new File(stage, "data0020.bin");
+            long size = copySaveFile(auxiliary, dst, buf);
+            if (size == 0) {
+                Files.delete(dst.toPath());
+            } else {
+                count++;
+                bytes += size;
+            }
+        }
+        return "Imported " + count + " files (" + (bytes / 1024) + " KiB)";
     }
 
     /** Returns a user-visible result message; throws IOException on failure. */
-    static String importSave(List<Entry> all, File filesDir) throws IOException {
-        // find the folder that holds the save: the one with the most recognisable files (tie: the shallowest)
-        Map<String, Integer> score = new HashMap<>();
-        for (Entry e : all) {
-            String p = e.path().replace('\\', '/');
-            String n = baseName(p);
-            String base = null;
-            if (DATA.matcher(n).matches()) {
-                base = dirName(p);
-            } else if (n.equalsIgnoreCase("sdslot.dat") || SLOTBIN.matcher(n).matches()) {
-                String d = dirName(p);
-                if (d.toLowerCase(Locale.US).endsWith("sce_sys/")) {
-                    base = d.substring(0, d.length() - 8);
-                }
-            }
-            if (base != null) {
-                Integer s = score.get(base);
-                score.put(base, (s == null ? 0 : s) + 1);
-            }
-        }
-        if (score.isEmpty()) {
-            throw new IOException("No Gravity Rush save found there (expected data0000.bin and sce_sys/sdslot.dat, "
-                    + "usually in ux0/user/00/savedata/PCSA00011).");
-        }
-        String best = null;
-        for (Map.Entry<String, Integer> s : score.entrySet()) {
-            if (best == null || s.getValue() > score.get(best) || (s.getValue().equals(score.get(best)) && s.getKey().length() < best.length())) {
-                best = s.getKey();
-            }
-        }
-        List<Entry> use = new ArrayList<>();
-        List<String> rels = new ArrayList<>();
-        for (Entry e : all) {
-            String r = rel(e.path().replace('\\', '/'), best);
-            if (r != null) {
-                use.add(e);
-                rels.add(r);
-            }
-        }
-        // stage into a temp folder first so a failed read never destroys the existing save
-        File stage = new File(filesDir, "save_import_tmp");
-        deleteRec(stage);
-        int n = 0, bytes = 0;
-        boolean haveData = false, haveSlots = false;
-        for (int i = 0; i < use.size(); i++) {
-            File dst = new File(stage, rels.get(i));
-            dst.getParentFile().mkdirs();
-            long len = 0;
-            try (InputStream in = use.get(i).open(); OutputStream o = new FileOutputStream(dst)) {
-                if (in == null) {
-                    continue;
-                }
-                byte[] buf = new byte[65536];
-                int k;
-                while ((k = in.read(buf)) > 0) {
-                    o.write(buf, 0, k);
-                    len += k;
-                    if (len > 64L * 1024 * 1024) {
-                        throw new IOException("File too large: " + rels.get(i));
-                    }
-                }
-            }
-            if (len == 0) {
-                dst.delete();   // empty files (e.g. a broken export) are never a real save
-                continue;
-            }
-            n++;
-            bytes += (int) Math.min(len, Integer.MAX_VALUE / 4);
-            if (rels.get(i).startsWith("data")) {
-                haveData = true;
+    static synchronized String importSave(List<Entry> all, File filesDir) throws IOException {
+        Map<String, Entry> entries = selectSave(all);
+        File stage = Files.createTempDirectory(filesDir.toPath(), "save_import_").toFile();
+        try {
+            String result = stageSave(entries, stage);
+            File save = new File(filesDir, "save");
+            File backup = null;
+            if (save.isDirectory() && hasFiles(save)) {
+                String ts = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new java.util.Date());
+                backup = new File(filesDir, "save_backup_" + ts);
+                if (backup.exists() || !save.renameTo(backup)) throw new IOException("Could not back up the current save.");
             } else {
-                haveSlots = true;
+                deleteRec(save);
+                if (save.exists()) throw new IOException("Could not prepare the save folder.");
             }
-        }
-        if (!haveData) {
+            if (!stage.renameTo(save)) {
+                if (backup != null && !backup.renameTo(save)) {
+                    throw new IOException("Could not install the imported save. Your previous save is in " + backup.getName() + ".");
+                }
+                throw new IOException("Could not install the imported save.");
+            }
+            if (backup != null) pruneBackups(filesDir, 5);
+            return result + "; " + (backup == null ? "no previous save" : "previous save kept in " + backup.getName())
+                    + ". Use Continue in the game.";
+        } finally {
             deleteRec(stage);
-            throw new IOException("The folder contains no save data (data0000.bin missing or empty).");
         }
-        File save = new File(filesDir, "save");
-        String backupNote = "no previous save";
-        if (save.isDirectory() && hasFiles(save)) {
-            String ts = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new java.util.Date());
-            File bak = new File(filesDir, "save_backup_" + ts);
-            if (!save.renameTo(bak)) {
-                deleteRec(stage);
-                throw new IOException("Could not back up the current save.");
-            }
-            backupNote = "previous save kept in " + bak.getName();
-            pruneBackups(filesDir, 5);
-        } else {
-            deleteRec(save);
-        }
-        if (!stage.renameTo(save)) {
-            throw new IOException("Could not move the imported save into place.");
-        }
-        return "Imported " + n + " files (" + (bytes / 1024) + " KiB)" + (haveSlots ? "" : ", no slot info (the game will find the data anyway)")
-                + "; " + backupNote + ". Use Continue in the game.";
     }
 
     private static boolean hasFiles(File d) {
@@ -263,23 +333,21 @@ final class SaveTransfer {
         f.delete();
     }
 
-    /** Copies a picked .zip (content uri) to the cache and lists it. Caller closes the returned ZipFile and deletes the temp file. */
+    /** Copies a picked ZIP to the cache. Caller deletes it after reading. */
     static File copyToCache(ContentResolver cr, Uri u, File cacheDir) throws IOException {
-        File tmp = new File(cacheDir, "save_import.zip");
+        File tmp = File.createTempFile("save_import_", ".zip", cacheDir);
         try (InputStream in = cr.openInputStream(u); OutputStream o = new FileOutputStream(tmp)) {
-            if (in == null) {
-                throw new IOException("Cannot open the file.");
-            }
+            if (in == null) throw new IOException("Cannot open the file.");
             byte[] buf = new byte[65536];
-            int k;
             long total = 0;
-            while ((k = in.read(buf)) > 0) {
-                o.write(buf, 0, k);
-                total += k;
-                if (total > 256L * 1024 * 1024) {
-                    throw new IOException("The zip is too large to be a save.");
-                }
+            for (int n; (n = in.read(buf)) != -1; ) {
+                total += n;
+                if (total > 256L * 1024 * 1024) throw new IOException("The ZIP is too large to be a save.");
+                o.write(buf, 0, n);
             }
+        } catch (IOException | RuntimeException e) {
+            tmp.delete();
+            throw e;
         }
         return tmp;
     }

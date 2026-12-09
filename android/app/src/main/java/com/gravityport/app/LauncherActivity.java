@@ -709,14 +709,14 @@ public class LauncherActivity extends Activity {
 
         col = settingsPanel(pages);
         col.addView(section("Saves"));
-        hint(col, "Move your progress between devices. Import a Vita or Vita3K save folder, or a ZIP. Your current save is backed up first.");
+        hint(col, "Import a decrypted Vita, Vita3K, or Vita3K+ save, or a ZIP from this app. Your current save is backed up before replacement.");
 
         Button imp = new Button(this);
         imp.setText("Import save");
         imp.setAllCaps(false);
         imp.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Import save")
-                .setMessage("Pick the savedata folder (with data0000.bin and sce_sys) or a .zip containing it.")
+                .setMessage("Pick one decrypted Gravity Rush savedata folder (usually PCSA00011), or a ZIP of that folder or a save exported from this app.")
                 .setPositiveButton("Folder", (d, w) -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_TREE))
                 .setNeutralButton("Zip file", (d, w) -> {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
