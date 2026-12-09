@@ -7,6 +7,7 @@ import java.util.Arrays;
 
 final class VitaKeySource {
     private static final int FIXED_SIZE = 1184;
+    static final int SAVE_SIZE = 32;
     private static final int ROW_SIZE = 65;
     private static final int MAX_ROWS = 64;
     private static final int NPDRM_OFFSET = 1152;
@@ -30,6 +31,20 @@ final class VitaKeySource {
             return Arrays.copyOf(bundle, FIXED_SIZE + selfRows(sce, out) * ROW_SIZE);
         } finally {
             Arrays.fill(bundle, (byte) 0);
+        }
+    }
+
+    static byte[] parseSave(String localKeys) throws IOException {
+        byte[] keys = new byte[SAVE_SIZE];
+        boolean complete = false;
+        try {
+            ByteBuffer out = ByteBuffer.wrap(keys);
+            array(localKeys, "sealedkey_retail_key", out, 16, false);
+            array(localKeys, "PFS_EncKey", out, 16, false);
+            complete = true;
+            return keys;
+        } finally {
+            if (!complete) Arrays.fill(keys, (byte) 0);
         }
     }
 

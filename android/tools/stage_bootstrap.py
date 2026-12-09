@@ -210,8 +210,8 @@ def stage_importer(ndk, work, native):
     source = work / 'import-src'
     source.mkdir()
     importer = ROOT / 'android/app/src/main/cpp/import'
-    for name in ('CMakeLists.txt', 'jni_import.c', 'gr_import.c', 'gr_import.h',
-                 'gr_crypto.c', 'gr_crypto.h', 'gr_keys.h'):
+    for name in ('CMakeLists.txt', 'jni_import.c', 'jni_save.c', 'gr_import.c', 'gr_import.h',
+                 'gr_crypto.c', 'gr_crypto.h', 'gr_keys.h', 'gr_save.c', 'gr_save.h'):
         shutil.copyfile(importer / name, source / name)
     build = work / 'import-build'
     subprocess.run(['cmake', '-S', source, '-B', build, '-G', 'Ninja',

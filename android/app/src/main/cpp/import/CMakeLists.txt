@@ -1,4 +1,4 @@
-# libgrimport.so: the game importer (PKG/PFS/SELF decryption), loaded by the launcher process only.
+# libgrimport.so: game and savedata import, loaded by the launcher process only.
 # Works standalone (cmake -S import) or as a subdirectory of app/src/main/cpp.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   cmake_minimum_required(VERSION 3.22.1)
@@ -10,7 +10,7 @@ if(NOT GR_ANDROID_BOOTSTRAP AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/keys_pri
                       "(layout: import/keys_example.h)")
 endif()
 set(CMAKE_C_STANDARD 11)
-add_library(grimport SHARED gr_import.c gr_crypto.c jni_import.c)
+add_library(grimport SHARED gr_import.c gr_crypto.c jni_import.c gr_save.c jni_save.c)
 if(GR_ANDROID_BOOTSTRAP)
   target_compile_definitions(grimport PRIVATE GR_IMPORT_USER_KEYS=1)
 endif()

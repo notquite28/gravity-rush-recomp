@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Android can import decrypted Vita3K+ saves directly. Before replacing the current save, the importer checks slot metadata and game file headers for format and length, and rejects ZIPs containing multiple saves.
+- Import raw retail Vita saves on Android. Choose which checkpoint Continue should load when a backup contains multiple slots, including extra slots that pass the Vita integrity check.
 
 ## [PC builder 0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1) - 2026-12-06
 

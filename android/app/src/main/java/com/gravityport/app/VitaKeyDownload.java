@@ -31,6 +31,10 @@ final class VitaKeyDownload {
     private static final String PINNED_VITA = "10a3630c231f6600730736aacdbc1cafa505dcc0";
     private static final String PINNED_PFS = "05d43a06a6189302d31091c65e4fc8707476eef3";
     private static final String PINNED_ZRIF = "7d1e69bee7d2f08ea5754eff4463c041aacd49af";
+    private static final String SAVE_SOURCE_HASH =
+            "a7f2fb4b782b167a93a79420817135c42866b51666f2db09238265bd215b49d5";
+    private static final String SAVE_KEYS_HASH =
+            "385bcbb17f5f434255ef7de2d36fa91b55a2816ab1281d3eb379752fd0d0808e";
     private static final Pattern COMMIT_SHA = Pattern.compile("[0-9a-f]{40}");
     private static final int MAX_METADATA_BYTES = 64 * 1024;
     private static final int MAX_SOURCE_BYTES = 256 * 1024;
@@ -65,6 +69,25 @@ final class VitaKeyDownload {
             checkCancelled(cancelled);
             throw new IOException("Couldn't use the Vita3K sources. Import a .grkeys file manually instead.");
         }
+    }
+
+    static byte[] downloadSaveKeys(BooleanSupplier cancelled) throws IOException {
+        String localKeys = source(PFS, PINNED_PFS, "LocalKeys.cpp", SAVE_SOURCE_HASH,
+                cancelled, VitaKeyDownload::fetch);
+        byte[] keys = VitaKeySource.parseSave(localKeys);
+        boolean valid = false;
+        try {
+            checkCancelled(cancelled);
+            if (!validSaveKeys(keys)) throw new IOException("Unexpected Vita savedata support material.");
+            valid = true;
+            return keys;
+        } finally {
+            if (!valid) Arrays.fill(keys, (byte) 0);
+        }
+    }
+
+    static boolean validSaveKeys(byte[] keys) {
+        return keys.length == VitaKeySource.SAVE_SIZE && matchesHash(keys, SAVE_KEYS_HASH);
     }
 
     private static byte[] latest(BooleanSupplier cancelled, Fetcher fetcher) throws IOException {
@@ -178,6 +201,10 @@ final class VitaKeyDownload {
     }
 
     private static void verifyHash(byte[] bytes, String expected) throws IOException {
+        if (!matchesHash(bytes, expected)) throw new IOException("Fallback source checksum mismatch");
+    }
+
+    private static boolean matchesHash(byte[] bytes, String expected) {
         byte[] hash;
         try {
             hash = MessageDigest.getInstance("SHA-256").digest(bytes);
@@ -188,9 +215,10 @@ final class VitaKeyDownload {
             int b = hash[i] & 0xff;
             if (Character.forDigit(b >>> 4, 16) != expected.charAt(i * 2)
                     || Character.forDigit(b & 0xf, 16) != expected.charAt(i * 2 + 1)) {
-                throw new IOException("Fallback source checksum mismatch");
+                return false;
             }
         }
+        return true;
     }
 
     private static byte[] fetch(URL url, int maxBytes, BooleanSupplier cancelled) throws IOException {

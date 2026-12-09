@@ -87,6 +87,20 @@ public class LauncherActivity extends Activity {
             new java.util.concurrent.atomic.AtomicBoolean();
     // The worker owns this operation, not its original Activity. UI access is on the main thread.
     private static BuildTransferOperation activeBuildTransfer;
+    private static SaveTransferOperation activeSaveTransfer;
+    private AlertDialog saveTransferDialog;
+
+    private static final class SaveTransferOperation {
+        final boolean exporting;
+        volatile boolean cancelled;
+        boolean installing, finished, success;
+        String result;
+        SaveTransfer.PreparedSave prepared;
+
+        SaveTransferOperation(boolean exporting) {
+            this.exporting = exporting;
+        }
+    }
 
     private static final class BuildTransferOperation {
         final boolean exporting;
@@ -135,7 +149,7 @@ public class LauncherActivity extends Activity {
         } else if (!prefs.getBoolean(P_SETUP_COMPLETE, false)) {
             showSetupStep(prefs.getInt(P_SETUP_STEP, 1));
         } else if (b == null && prefs.getBoolean(P_SKIP, false) && !forceSettings
-                && !BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get()) {
+                && !BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get() && activeSaveTransfer == null) {
             writeSettingsFile();
             startGame();
         } else {
@@ -147,15 +161,18 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (BuildConfig.GR_BOOTSTRAP) {
-            currentLauncher = new WeakReference<>(this);
-            refreshUpdateUi();
-        }
+        currentLauncher = new WeakReference<>(this);
+        if (BuildConfig.GR_BOOTSTRAP) refreshUpdateUi();
+        refreshSaveTransferUi();
     }
 
     @Override
     protected void onPause() {
         if (currentLauncher.get() == this) currentLauncher.clear();
+        if (saveTransferDialog != null) {
+            saveTransferDialog.dismiss();
+            saveTransferDialog = null;
+        }
         super.onPause();
     }
 
@@ -595,7 +612,7 @@ public class LauncherActivity extends Activity {
         play.setText("Play");
         play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         play.setAllCaps(false);
-        play.setEnabled(!BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get());
+        play.setEnabled(!BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get() && activeSaveTransfer == null);
         play.setOnClickListener(v -> {
             writeSettingsFile();
             startGame();
@@ -709,14 +726,14 @@ public class LauncherActivity extends Activity {
 
         col = settingsPanel(pages);
         col.addView(section("Saves"));
-        hint(col, "Import a decrypted Vita, Vita3K, or Vita3K+ save, or a ZIP from this app. Your current save is backed up before replacement.");
+        hint(col, "Import a Vita, Vita3K, Vita3K+, or Gravity Rush Recomp save. Your current save is backed up before replacement.");
 
         Button imp = new Button(this);
         imp.setText("Import save");
         imp.setAllCaps(false);
         imp.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Import save")
-                .setMessage("Pick one decrypted Gravity Rush savedata folder (usually PCSA00011), or a ZIP of that folder or a save exported from this app.")
+                .setMessage("Pick one Gravity Rush savedata folder (usually PCSA00011), or a ZIP of that folder or a port export. The first raw Vita import may download support files. Saves are never uploaded.")
                 .setPositiveButton("Folder", (d, w) -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_TREE))
                 .setNeutralButton("Zip file", (d, w) -> {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -991,7 +1008,7 @@ public class LauncherActivity extends Activity {
         boolean busy = driverWorker != null;
         GpuDrivers.Driver driver = busy ? null : selectedDriver();
         driverStatus.setText(busy ? "Installing GPU driver…" : driver == null ? SYSTEM_DRIVER : driver.label());
-        play.setEnabled(!busy && !BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get());
+        refreshBuildTransferButtons();
         chooseDriver.setEnabled(!busy);
         importDriver.setEnabled(!busy);
         fetchDriver.setEnabled(!busy);
@@ -1300,37 +1317,135 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    /** Save import (folder / zip) and export (zip) on a worker thread; result shown in a dialog. */
-    private void runSaveTransfer(final int req, final Uri u) {
-        Toast.makeText(this, req == REQ_SAVE_OUT ? "Exporting save..." : "Importing save...", Toast.LENGTH_SHORT).show();
-        final File fdir = new File(filesDir);
+    private void runSaveTransfer(int req, Uri uri) {
+        if (activeSaveTransfer != null) return;
+        Context context = getApplicationContext();
+        File dir = new File(filesDir);
+        SaveTransferOperation op = new SaveTransferOperation(req == REQ_SAVE_OUT);
+        activeSaveTransfer = op;
+        refreshSaveTransferUi();
         new Thread(() -> {
-            String msg;
-            boolean ok = true;
             File tmp = null;
+            SaveTransfer.PreparedSave prepared = null;
             try {
-                if (req == REQ_SAVE_OUT) {
-                    msg = SaveTransfer.exportSave(getContentResolver(), fdir, u);
-                } else if (req == REQ_SAVE_TREE) {
-                    msg = SaveTransfer.importSave(SaveTransfer.listTree(getContentResolver(), u), fdir);
+                if (op.exporting) {
+                    finishSaveTransfer(op, true, SaveTransfer.exportSave(context.getContentResolver(), dir, uri));
+                    return;
+                }
+                SaveTransfer.RawDecoder decoder = (src, dst, cancelled) -> VitaRawSave.decode(src, dst, context, cancelled);
+                if (req == REQ_SAVE_TREE) {
+                    prepared = SaveTransfer.prepareImport(SaveTransfer.listTree(context.getContentResolver(), uri),
+                            dir, decoder, () -> op.cancelled);
                 } else {
-                    tmp = SaveTransfer.copyToCache(getContentResolver(), u, getCacheDir());
-                    try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(tmp)) {
-                        msg = SaveTransfer.importSave(SaveTransfer.listZip(zf), fdir);
+                    tmp = SaveTransfer.copyToCache(context.getContentResolver(), uri, context.getCacheDir(), () -> op.cancelled);
+                    try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(tmp)) {
+                        prepared = SaveTransfer.prepareImport(SaveTransfer.listZip(archive), dir, decoder, () -> op.cancelled);
                     }
                 }
             } catch (Exception e) {
-                ok = false;
-                msg = String.valueOf(e.getMessage() != null ? e.getMessage() : e);
+                if (prepared != null) prepared.close();
+                finishSaveTransfer(op, false, saveTransferError(e));
+                return;
             } finally {
-                if (tmp != null) {
-                    tmp.delete();
-                }
+                if (tmp != null) tmp.delete();
             }
-            final String m = msg;
-            final boolean good = ok;
-            runOnUiThread(() -> showMessage(req == REQ_SAVE_OUT ? (good ? "Save exported" : "Export failed") : (good ? "Save imported" : "Import failed"), m));
-        }).start();
+            SaveTransfer.PreparedSave ready = prepared;
+            UPDATE_MAIN.post(() -> {
+                op.prepared = ready;
+                if (op.cancelled) cancelSaveTransfer(op);
+                else notifySaveTransfer();
+            });
+        }, "gr-save-transfer").start();
+    }
+
+    private static String saveTransferError(Exception e) {
+        return e.getMessage() == null ? "The save transfer could not be completed." : e.getMessage();
+    }
+
+    private static void notifySaveTransfer() {
+        LauncherActivity launcher = currentLauncher.get();
+        if (launcher != null && !launcher.isFinishing()) launcher.refreshSaveTransferUi();
+    }
+
+    private static void finishSaveTransfer(SaveTransferOperation op, boolean success, String result) {
+        UPDATE_MAIN.post(() -> {
+            op.success = success;
+            op.result = result;
+            op.finished = true;
+            notifySaveTransfer();
+        });
+    }
+
+    private static void cancelSaveTransfer(SaveTransferOperation op) {
+        op.cancelled = true;
+        SaveTransfer.PreparedSave prepared = op.prepared;
+        op.prepared = null;
+        if (prepared != null) {
+            new Thread(() -> {
+                prepared.close();
+                finishSaveTransfer(op, false, null);
+            }, "gr-save-cancel").start();
+        }
+        notifySaveTransfer();
+    }
+
+    private static void installSave(SaveTransferOperation op, int checkpoint) {
+        SaveTransfer.PreparedSave prepared = op.prepared;
+        op.prepared = null;
+        op.installing = true;
+        notifySaveTransfer();
+        new Thread(() -> {
+            String result;
+            try (prepared) {
+                result = prepared.install(checkpoint, () -> op.cancelled);
+            } catch (Exception e) {
+                finishSaveTransfer(op, false, saveTransferError(e));
+                return;
+            }
+            finishSaveTransfer(op, true, result);
+        }, "gr-save-install").start();
+    }
+
+    private void refreshSaveTransferUi() {
+        if (saveTransferDialog != null) {
+            saveTransferDialog.dismiss();
+            saveTransferDialog = null;
+        }
+        SaveTransferOperation op = activeSaveTransfer;
+        refreshBuildTransferButtons();
+        if (op == null || isFinishing()) return;
+        if (op.finished) {
+            activeSaveTransfer = null;
+            refreshBuildTransferButtons();
+            if (!op.cancelled) {
+                showMessage(op.exporting ? (op.success ? "Save exported" : "Export failed")
+                        : (op.success ? "Save imported" : "Import failed"), op.result);
+            }
+            return;
+        }
+        if (op.prepared != null) {
+            var checkpoints = op.prepared.checkpoints;
+            if (checkpoints.size() == 1 && !checkpoints.get(0).recovered) {
+                installSave(op, 0);
+                return;
+            }
+            String[] labels = checkpoints.stream().map(c -> c.label).toArray(String[]::new);
+            saveTransferDialog = new AlertDialog.Builder(this)
+                    .setTitle(op.prepared.skippedUnreadable ? "Choose a readable checkpoint" : "Choose a checkpoint")
+                    .setItems(labels, (d, which) -> installSave(op, which))
+                    .setNegativeButton("Cancel", (d, w) -> cancelSaveTransfer(op))
+                    .setOnCancelListener(d -> cancelSaveTransfer(op)).show();
+            return;
+        }
+        AlertDialog.Builder progress = new AlertDialog.Builder(this)
+                .setTitle(op.exporting ? "Export save" : "Import save")
+                .setMessage(op.cancelled ? "Cancelling…" : op.installing ? "Installing checkpoint…"
+                        : op.exporting ? "Exporting your save…" : "Reading the save. A first raw Vita import may download support files.")
+                .setCancelable(false);
+        if (!op.cancelled && !op.installing && !op.exporting) {
+            progress.setNegativeButton("Cancel", (d, w) -> cancelSaveTransfer(op));
+        }
+        saveTransferDialog = progress.show();
     }
 
     private void showMessage(String title, String msg) {
@@ -1346,7 +1461,8 @@ public class LauncherActivity extends Activity {
     }
 
     private void refreshBuildTransferButtons() {
-        boolean busy = BUILD_CACHE_BUSY.get() || activeBuildTransfer != null || PACKAGE_BUSY.get() || importing;
+        boolean busy = BUILD_CACHE_BUSY.get() || activeBuildTransfer != null || PACKAGE_BUSY.get()
+                || importing || activeSaveTransfer != null;
         if (play != null) play.setEnabled(!busy && driverWorker == null);
         if (importCompiledBuild != null) importCompiledBuild.setEnabled(!busy && driverWorker == null);
         if (exportCompiledBuild != null) exportCompiledBuild.setEnabled(!busy && driverWorker == null);
@@ -1712,6 +1828,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void startGame() {
+        if (activeSaveTransfer != null) return;
         if (rejectBuildCacheWork()) return;
         if (PACKAGE_BUSY.get() || importing) {
             showMessage("Import in progress", "Wait for the game import to finish before playing.");

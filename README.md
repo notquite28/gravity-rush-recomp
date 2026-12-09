@@ -150,6 +150,14 @@ the save controls. Compiled ZIPs contain game-derived native code; keep them
 private and import only trusted exports. See [BUILD.md](BUILD.md) for import,
 transfer, driver, and performance instructions.
 
+Use **Saves & data → Import save** to open a Vita savedata folder or ZIP,
+including raw backups from a retail Vita. The first raw import needs internet
+access to fetch support files; decryption runs on the device and never uploads
+the save. If the app finds multiple checkpoints or a recovered slot without
+original slot information, pick the one you want. **Continue** opens that
+checkpoint. Import keeps a backup of the previous save and leaves the source
+untouched.
+
 
 ---
 
