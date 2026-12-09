@@ -79,15 +79,19 @@ options below use the same [Android bootstrap APK](https://github.com/notquite28
 Install `gravity-rush-bootstrap-arm64.apk` on the phone. If you're updating,
 install it over the existing app. Don't uninstall or clear its data.
 
-### Phone only: build on first Play
+### Phone only: build on the device
 
 1. Copy your decrypted dump ZIP to the phone, or copy your `.pkg` and matching
-   `work.bin`. Open the app and choose **I have a decrypted ZIP** or
-   **Import PKG + license**.
-2. Select your files. If using a PKG without a local key bundle, tap
-   **Download Vita3K sources and import**. Then finish the setup guide.
-3. Tap **Play**. The first build can take a while. Later launches skip the
-   build, and switching between 30 and 60 fps reuses the same cache.
+   `work.bin`. Open the app and choose **Decrypted game ZIP** or **PKG + license**.
+2. Select your files. For a PKG without cached keys or a local key bundle, tap
+   **Download Vita3K support and import**.
+3. On **Prepare game**, tap **Build on this device**. The build runs offline
+   and can take several minutes. On **Ready to play**, you can import a save,
+   choose a GPU driver on supported devices, or go straight to **Play**.
+   Switching between 30 and 60 fps reuses the same build.
+
+These labels describe the current source. In the linked 0.3.9 release,
+finish the old setup guide, then tap **Play** to build on the device.
 
 ### PC and phone: build on PC, then import
 
@@ -116,31 +120,34 @@ builder does not run directly in PowerShell. WSL 2 has not been tested end to en
    If you have a `.pkg` and `work.bin` instead, see the
    [PKG command and local key setup](BUILD.md#build-the-bootstrap-cache-on-a-pc).
 3. Copy `decrypted-dump.zip` and `compiled-build.zip` from the output folder to
-   the phone. Import `decrypted-dump.zip` through **I have a decrypted ZIP**
-   and finish setup. If the game data is already imported, skip this ZIP.
-4. Before pressing Play, open **Saves & data → Import compiled build ZIP** and
-   choose `compiled-build.zip`. Once the app says the build is ready, tap **Play**.
-   A compatible cache skips compilation on the phone. Keep both ZIPs private.
+   the phone. Import `decrypted-dump.zip` through **Decrypted game ZIP** (**I have
+   a decrypted ZIP** in 0.3.9). Skip this ZIP if the game data is already installed.
+4. On **Prepare game**, choose **Import compiled build ZIP** and select
+   `compiled-build.zip`. On 0.3.9, finish the old setup guide first, then use
+   **Saves & data → Import compiled build ZIP** before pressing **Play**. If
+   setup is already complete on either version, use the same **Saves & data**
+   path. A compatible ZIP skips compilation on the phone. Keep both ZIPs private.
 
 If you want to try running the game itself on Windows, use the separate
 [experimental desktop build instructions](BUILD.md#manual-generation-and-windows).
 
 ## Android updates and controls
 
-Use **App → Check for updates** to download and confirm future updates in
-Android's installer. Bootstrap 0.3.6 and earlier users can download the latest
-APK manually and install it in place. See [Update in place](BUILD.md#update-in-place).
+Use **App → Check for updates** on the linked 0.3.9 release, or
+**App & help → Check for updates** in builds from the current source. Confirm
+the update in Android's installer. Bootstrap 0.3.6 and earlier users can
+download the latest APK manually and install it in place. See [Update in place](BUILD.md#update-in-place).
 
-The launcher has **Graphics**, **Controls**, **Saves & data**, and **App** tabs.
+The launcher has **Graphics**, **Controls**, **Saves & data**, and **App & help** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
-under App reopens setup without resetting your choices. Start with 30 fps and
+under App & help reopens setup without resetting your choices. Start with 30 fps and
 the System driver. Lower internal resolution if performance is poor.
 
 Tap the **settings cog in the top-right corner**. Recenter and Share log
 are inside that menu rather than separate floating buttons. The cog stays
 visible even if an older installation hid the shortcut buttons. A held physical
 Back button remains an alternative, but a held Android Back gesture is not
-required. Returning to Graphics & control settings or quitting loses progress
+required. Returning to Launcher settings or quitting loses progress
 since the last save.
 
 To move devices, use **Saves & data → Export compiled build ZIP** on the source,

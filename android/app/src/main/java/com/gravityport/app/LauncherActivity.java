@@ -61,7 +61,6 @@ public class LauncherActivity extends Activity {
     static final String P_ASPECT = "aspect";               // "native" | "16:9" | "21:9" | "4:3" | "custom"
     static final String P_ASPECT_CUSTOM = "aspect_custom"; // number (w/h) or "w:h" for the custom option
     private static final String P_SETUP_COMPLETE = "setup_complete";
-    private static final String P_SETUP_STEP = "setup_step";
     static final String P_SKIP = "skip_launcher";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -78,14 +77,17 @@ public class LauncherActivity extends Activity {
     private static final int REQ_BUILD_IN = 79, REQ_BUILD_OUT = 80;
     private static final String SYSTEM_DRIVER = "System driver";
     private Button play, chooseDriver, importDriver, fetchDriver;
-    private TextView driverStatus;
-    private Thread driverWorker;
-    private GameBuild gameBuild;
+    private Button importSave, exportSave, buildOnDevice, readyDriverDisclosure;
+    private TextView driverStatus, driverInstallStatus;
     private Button updateButton;
     private Button importCompiledBuild, exportCompiledBuild;
     private static final java.util.concurrent.atomic.AtomicBoolean BUILD_CACHE_BUSY =
             new java.util.concurrent.atomic.AtomicBoolean();
-    // The worker owns this operation, not its original Activity. UI access is on the main thread.
+    // Operations and their results are main-thread state. Workers only read cancellation.
+    private static GameImportOperation activeGameImport;
+    private static GameBuildOperation activeGameBuild;
+    private static DriverInstallOperation activeDriverInstall;
+    private Object renderedWork;
     private static BuildTransferOperation activeBuildTransfer;
     private static SaveTransferOperation activeSaveTransfer;
     private AlertDialog saveTransferDialog;
@@ -102,19 +104,57 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private static final class BuildTransferOperation {
-        final boolean exporting;
+    private record WorkResult(boolean success, String error) {}
+
+    private enum ImportKind { PACKAGE, DECRYPTED_ZIP }
+
+    private static final class GameImportOperation {
+        final ImportKind kind;
+        final Bundle pkgForm;
         volatile boolean cancelled;
         String progress = "Preparing...";
+        int done;
+        WorkResult result;
+
+        GameImportOperation(ImportKind kind, Bundle pkgForm) {
+            this.kind = kind;
+            this.pkgForm = pkgForm;
+        }
+    }
+
+    private static final class GameBuildOperation {
+        final GameBuild build = new GameBuild();
+        final boolean fromSetup;
+        GameBuild.Progress progress = new GameBuild.Progress(1, 0, 0, "Unpacking offline build tools");
+        WorkResult result;
+
+        GameBuildOperation(boolean fromSetup) {
+            this.fromSetup = fromSetup;
+        }
+    }
+
+    private static final class DriverInstallOperation {
+        boolean finished;
+        GpuDrivers.Driver installed;
+        String error;
+    }
+
+    private static final class BuildTransferOperation {
+        final boolean exporting;
+        final boolean fromSetup;
+        volatile boolean cancelled;
+        String progress = "Preparing...";
+        WorkResult result;
         WeakReference<LauncherActivity> launcher = new WeakReference<>(null);
 
-        BuildTransferOperation(boolean exporting) {
+        BuildTransferOperation(boolean exporting, boolean fromSetup) {
+            this.fromSetup = fromSetup;
             this.exporting = exporting;
         }
     }
     private int settingsPage;
-    private boolean setupActive;
-    private int setupStep = 1;
+    private enum SetupPage { GAME_FILES, PREPARE_GAME, READY }
+    private SetupPage setupPage;
     // Launcher-process update state, accessed only on the UI thread.
     private static final Handler UPDATE_MAIN = new Handler(Looper.getMainLooper());
     private static BootstrapReleaseCheck.Update availableUpdate;
@@ -136,21 +176,13 @@ public class LauncherActivity extends Activity {
             prefs.edit().putBoolean(P_SETUP_COMPLETE, hasGameData()).apply();
         }
         Bundle pkgForm = b == null ? null : b.getBundle("pkgForm");
-        if (activeBuildTransfer != null) {
-            showBuildTransferUi(activeBuildTransfer);
-        } else if (pkgForm != null) {
-            pkgUri = pkgForm.getParcelable("pkg");
-            licenseUri = pkgForm.getParcelable("license");
-            keysUri = pkgForm.getParcelable("keys");
-            buildPkgImportUi();
-            zrifField.setText(pkgForm.getString("zrif"));
-        } else if (!hasGameData()) {
-            buildImportUi();
-        } else if (!prefs.getBoolean(P_SETUP_COMPLETE, false)) {
-            showSetupStep(prefs.getInt(P_SETUP_STEP, 1));
-        } else if (b == null && prefs.getBoolean(P_SKIP, false) && !forceSettings
-                && !BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get() && activeSaveTransfer == null) {
-            writeSettingsFile();
+        if (renderPendingWork()) {
+            // A retained operation takes precedence over the saved form.
+        } else if (pkgForm != null && !(pkgForm.getBoolean("firstImport") && hasGameData())) {
+            restorePkgForm(pkgForm);
+        } else if (requiresSetup()) {
+            showSetup();
+        } else if (b == null && prefs.getBoolean(P_SKIP, false) && !forceSettings && !isLauncherBusy()) {
             startGame();
         } else {
             buildUi();
@@ -162,6 +194,8 @@ public class LauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         currentLauncher = new WeakReference<>(this);
+        refreshPendingWork();
+        if (isFinishing()) return;
         if (BuildConfig.GR_BOOTSTRAP) refreshUpdateUi();
         refreshSaveTransferUi();
     }
@@ -230,14 +264,27 @@ public class LauncherActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("settingsPage", settingsPage);
-        if (zrifField != null) {
-            Bundle form = new Bundle();
-            form.putParcelable("pkg", pkgUri);
-            form.putParcelable("license", licenseUri);
-            form.putParcelable("keys", keysUri);
-            form.putString("zrif", zrifField.getText().toString());
-            state.putBundle("pkgForm", form);
+        if (activeGameImport != null && activeGameImport.pkgForm != null) {
+            state.putBundle("pkgForm", activeGameImport.pkgForm);
+        } else if (zrifField != null) {
+            state.putBundle("pkgForm", capturePkgForm());
         }
+    }
+
+    private Bundle capturePkgForm() {
+        Bundle form = new Bundle();
+        form.putParcelable("pkg", pkgUri);
+        form.putParcelable("license", licenseUri);
+        form.putParcelable("keys", keysUri);
+        form.putString("zrif", zrifField.getText().toString());
+        return form;
+    }
+
+    private void restorePkgForm(Bundle form) {
+        pkgUri = form.getParcelable("pkg");
+        licenseUri = form.getParcelable("license");
+        keysUri = form.getParcelable("keys");
+        buildPkgImportUi(form.getString("zrif", ""));
     }
 
     private int dp(int v) {
@@ -281,7 +328,7 @@ public class LauncherActivity extends Activity {
     }
 
     private boolean updateBlocked() {
-        return BUILD_CACHE_BUSY.get() || PACKAGE_BUSY.get() || importing || driverWorker != null;
+        return isLauncherBusy();
     }
 
     private void onUpdateClick() {
@@ -393,7 +440,7 @@ public class LauncherActivity extends Activity {
     private void addSettingsNavigation(LinearLayout root, ScrollView scroll, LinearLayout pages) {
         RadioGroup navigation = new RadioGroup(this);
         navigation.setOrientation(RadioGroup.HORIZONTAL);
-        String[] titles = {"Graphics", "Controls", "Saves & data", "App"};
+        String[] titles = {"Graphics", "Controls", "Saves & data", "App & help"};
         int[] ids = new int[titles.length];
         ColorStateList text = new ColorStateList(new int[][] {new int[] {android.R.attr.state_checked}, new int[] {}},
                 new int[] {0xFF101820, Color.WHITE});
@@ -435,7 +482,7 @@ public class LauncherActivity extends Activity {
         button.setMinHeight(dp(48));
         button.setTextColor(primary ? 0xFF101820 : Color.WHITE);
         button.setBackgroundTintList(ColorStateList.valueOf(primary ? 0xFF70CFC3 : 0xFF26394A));
-        button.setOnClickListener(v -> action.run());
+        if (action != null) button.setOnClickListener(v -> action.run());
         parent.addView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return button;
     }
@@ -453,93 +500,108 @@ public class LauncherActivity extends Activity {
         return content;
     }
 
-    private void setupProgress(LinearLayout parent, int current) {
+    private LinearLayout expandableCard(LinearLayout parent, String title) {
+        return expandableCard(parent, title, false);
+    }
+
+    private LinearLayout expandableCard(LinearLayout parent, String title, boolean expanded) {
+        LinearLayout container = card(parent);
+        return disclosureBody(container, actionButton(container, title, false, null), expanded);
+    }
+
+    private LinearLayout disclosureBody(LinearLayout container, Button toggle, boolean expanded) {
+        LinearLayout content = column();
+        container.addView(content);
+        setExpanded(toggle, content, expanded);
+        toggle.setOnClickListener(v -> setExpanded(toggle, content, content.getVisibility() != View.VISIBLE));
+        return content;
+    }
+
+    private static void setExpanded(Button toggle, LinearLayout content, boolean expanded) {
+        content.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        androidx.core.view.ViewCompat.setStateDescription(toggle, expanded ? "Expanded" : "Collapsed");
+    }
+
+    private void setupProgress(LinearLayout parent) {
         LinearLayout row = new LinearLayout(this);
-        String[] steps = {"Import", "Graphics", "Controls", "Ready"};
-        for (int n = 0; n < steps.length; n++) {
-            TextView step = label((n + 1) + "  " + steps[n], 13, n == current ? 0xFF70CFC3 : 0xFFA0AEC0);
+        SetupPage[] pages = BuildConfig.GR_BOOTSTRAP ? SetupPage.values()
+                : new SetupPage[] {SetupPage.GAME_FILES, SetupPage.READY};
+        for (SetupPage page : pages) {
+            String title = switch (page) {
+                case GAME_FILES -> "Game files";
+                case PREPARE_GAME -> "Prepare game";
+                case READY -> "Ready";
+            };
+            TextView step = label(title, 13, page == setupPage ? 0xFF70CFC3 : 0xFFA0AEC0);
             step.setPadding(0, dp(8), 0, dp(12));
             step.setGravity(Gravity.CENTER);
-            if (n == current) step.setTypeface(null, android.graphics.Typeface.BOLD);
+            if (page == setupPage) step.setTypeface(null, android.graphics.Typeface.BOLD);
             row.addView(step, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
         parent.addView(row);
     }
 
-    private void afterGameImport() {
-        if (prefs.getBoolean(P_SETUP_COMPLETE, false)) buildUi();
-        else showSetupStep(1);
+    private boolean requiresSetup() {
+        return !hasGameData() || !prefs.getBoolean(P_SETUP_COMPLETE, false);
     }
 
-    private void showSetupStep(int step) {
-        setupActive = true;
-        setupStep = step;
-        zrifField = null;
-        updateButton = null;
-        prefs.edit().putInt(P_SETUP_STEP, step).apply();
+    private void afterGameImport() {
+        if (requiresSetup()) showSetup();
+        else buildUi();
+    }
+
+    private void showSetup() {
+        if (!hasGameData()) {
+            buildImportUi();
+            return;
+        }
+        boolean ready = !BuildConfig.GR_BOOTSTRAP || GameBuild.find(this, selectedFrameRate()) != null;
+        setupPage = ready ? SetupPage.READY : SetupPage.PREPARE_GAME;
+        resetContentViews();
         LinearLayout root = column();
         root.setBackgroundColor(0xFF101820);
         root.setPadding(dp(24), dp(12), dp(24), dp(12));
-        setupProgress(root, step);
-        String[] titles = {"", "Make it look right", "Choose your controls", "You're ready"};
-        String[] descriptions = {"", "Start simple. You can change all of this later in Graphics.",
-                "Use your built-in controls, a gamepad, or the touchscreen.",
-                "Your game is imported and your settings are saved."};
-        root.addView(label(titles[step], 26, Color.WHITE));
-        hint(root, descriptions[step]);
+        setupProgress(root);
+        root.addView(label(ready ? "Ready to play" : "Prepare game", 26, Color.WHITE));
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = column();
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        if (step == 1) {
-            addFrameRateSettings(card(body));
-            LinearLayout resolution = card(body);
-            addResolutionSettings(resolution);
-            hint(resolution, "Unsure? Try 30 fps at 1x first. Keep the system GPU driver unless you encounter graphics problems.");
-        } else if (step == 2) {
-            LinearLayout controls = card(body);
-            controls.addView(section("Gamepad"));
-            controls.addView(toggle("Use L2 / R2 shortcuts", P_PS4, true));
-            hint(controls, "L2 + R2: Gravity Slide. R2: dodge. L1 / R1 remain Vita L / R.");
-            LinearLayout touch = card(body);
-            addTouchSettings(touch);
-            hint(touch, "Automatic hides touch controls when a gamepad is connected. Stick and slide tuning are under Controls later.");
+        addDriverInstallStatus(root);
+        if (ready) {
+            boolean customDrivers = GpuDrivers.supportsCustomDrivers(this);
+            hint(body, customDrivers
+                    ? "Play without importing a save or changing the GPU driver. Adjust graphics and controls later in Launcher settings."
+                    : "Importing a save is optional. Adjust graphics and controls later in Launcher settings.");
+            importSave = actionButton(card(body), "Import a save", false, this::showSaveImportOptions);
+            if (customDrivers) {
+                LinearLayout driver = card(body);
+                readyDriverDisclosure = actionButton(driver, "GPU driver", false, null);
+                addDriverSection(disclosureBody(driver, readyDriverDisclosure, false));
+            }
+            play = actionButton(root, "Play", true, this::playFromSetup);
         } else {
-            LinearLayout summary = card(body);
-            summary.addView(section("Your setup"));
-            hint(summary, "Game: Gravity Rush · PCSA00011 01.01");
-            hint(summary, String.format(Locale.US, "Graphics: %d fps · %.2fx resolution", selectedFrameRate(), prefs.getFloat(P_SCALE, 2.0f)));
-            String touch = prefs.getString(P_TOUCH, "auto");
-            hint(summary, "Touch controls: " + ("on".equals(touch) ? "always visible" : "off".equals(touch) ? "hidden" : "automatic"));
-            if (BuildConfig.GR_BOOTSTRAP) {
-                LinearLayout build = card(body);
-                build.addView(section("One more step on first Play"));
-                hint(build, "The app builds game code and translates shaders locally. This can take several minutes. Keep the app open and the screen on. No game download or Termux is needed.");
-            }
-            hint(body, "Hold Back in game to open the menu. You can return to settings, recenter the gyro, or quit from there.");
+            LinearLayout local = card(body);
+            hint(local, "Build game code and translate shaders offline. This can take several minutes.");
+            buildOnDevice = actionButton(local, "Build on this device", true, () -> chooseLocalBuild(true));
+            LinearLayout transfer = card(body);
+            hint(transfer, "A compatible compiled export skips the build. Only use a ZIP from someone you trust.");
+            importCompiledBuild = actionButton(transfer, "Import compiled build ZIP", false, this::confirmBuildImport);
         }
-        LinearLayout footer = new LinearLayout(this);
-        Button back = new Button(this);
-        back.setText(step == 1 ? "Close" : "Back");
-        back.setAllCaps(false);
-        back.setOnClickListener(v -> { if (step == 1) finish(); else showSetupStep(step - 1); });
-        footer.addView(back, new LinearLayout.LayoutParams(0, dp(52), 1));
-        Button next = new Button(this);
-        next.setText(step == 3 ? "Finish setup" : "Continue");
-        next.setAllCaps(false);
-        next.setTextColor(0xFF101820);
-        next.setBackgroundTintList(ColorStateList.valueOf(0xFF70CFC3));
-        next.setOnClickListener(v -> {
-            if (step < 3) showSetupStep(step + 1);
-            else {
-                prefs.edit().putBoolean(P_SETUP_COMPLETE, true).remove(P_SETUP_STEP).apply();
-                settingsPage = 0;
-                buildUi();
-            }
-        });
-        footer.addView(next, new LinearLayout.LayoutParams(0, dp(52), 1));
-        root.addView(footer);
+        refreshBuildTransferButtons();
         setContentView(root);
+    }
+
+    private void playFromSetup() {
+        if (isLauncherBusy()) return;
+        int rate = selectedFrameRate();
+        if (!hasGameData() || (BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, rate) == null)) {
+            showSetup();
+            return;
+        }
+        writeSettingsFile();
+        prefs.edit().putBoolean(P_SETUP_COMPLETE, true).remove("setup_step").apply();
+        launchGame(rate);
     }
 
     private void addFrameRateSettings(LinearLayout col) {
@@ -595,8 +657,8 @@ public class LauncherActivity extends Activity {
     }
 
     private void buildUi() {
-        zrifField = null;
-        setupActive = false;
+        resetContentViews();
+        setupPage = null;
         final int fg = Color.WHITE, dim = 0xFFA0AEC0;
         LinearLayout root = column();
         root.setBackgroundColor(0xFF101820);
@@ -612,40 +674,36 @@ public class LauncherActivity extends Activity {
         play.setText("Play");
         play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         play.setAllCaps(false);
-        play.setEnabled(!BUILD_CACHE_BUSY.get() && !PACKAGE_BUSY.get() && activeSaveTransfer == null);
-        play.setOnClickListener(v -> {
-            writeSettingsFile();
-            startGame();
-        });
+        play.setOnClickListener(v -> startGame());
         LinearLayout.LayoutParams playSize = new LinearLayout.LayoutParams(dp(132), dp(56));
         playSize.leftMargin = dp(12);
         header.addView(play, playSize);
         root.addView(header);
+        addDriverInstallStatus(root);
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         LinearLayout pages = column();
         sv.addView(pages);
         LinearLayout col = settingsPanel(pages);
 
-        addFrameRateSettings(col);
-        addResolutionSettings(col);
-        addAspectSettings(col);
+        addFrameRateSettings(card(col));
+        addResolutionSettings(card(col));
+        LinearLayout display = expandableCard(col, "Advanced display options");
+        addAspectSettings(display);
         if (GpuDrivers.supportsCustomDrivers(this)) {
-            col.addView(section("GPU driver"));
-            hint(col, "Start with the system driver. Try a custom driver only for graphics or compatibility problems.");
+            display.addView(section("GPU driver"));
             driverStatus = label("", 14, fg);
-            col.addView(driverStatus);
-            chooseDriver = driverButton(col, "Choose GPU driver", this::showDriverChooser);
-            importDriver = driverButton(col, "Import driver ZIP", () -> openPicker(REQ_DRIVER_ZIP));
-            fetchDriver = driverButton(col, "Download Turnip v27 R2", this::confirmTurnipFetch);
-            refreshDriverSection();
+            display.addView(driverStatus);
+            addDriverSection(display);
         }
 
         // --- controls
         col = settingsPanel(pages);
-        col.addView(section("Controls"));
-        col.addView(toggle("Use L2 / R2 shortcuts", P_PS4, true));
-        hint(col, "L2 + R2: Gravity Slide. R2: dodge. L1 / R1 remain Vita L / R.");
+        addTouchSettings(card(col));
+        LinearLayout gamepad = card(col);
+        gamepad.addView(section("Gamepad"));
+        gamepad.addView(toggle("Use L2 / R2 shortcuts", P_PS4, true));
+        hint(gamepad, "L2 + R2: Gravity Slide. R2: dodge. L1 / R1 remain Vita L / R.");
         final TextView stickLabel = label("", 14, fg);
         SeekBar stick = new SeekBar(this);
         stick.setMax(100);   // 1.00x .. 2.00x
@@ -668,10 +726,10 @@ public class LauncherActivity extends Activity {
             }
         });
         stickLabel.setPadding(0, dp(8), 0, 0);
-        col.addView(stickLabel);
-        col.addView(stick);
+        gamepad.addView(stickLabel);
+        gamepad.addView(stick);
 
-        col.addView(section("Gravity Slide steering"));
+        col = expandableCard(col, "Gravity Slide steering");
         hint(col, "These map the left stick to tilt and touch gestures while sliding. Set either to 0 to turn it off.");
         final TextView steerLabel = label("", 14, fg);
         SeekBar steer = new SeekBar(this);
@@ -721,48 +779,33 @@ public class LauncherActivity extends Activity {
         col.addView(tiltLabel);
         col.addView(tilt);
 
-        addTouchSettings(col);
         hint(col, "Tap the settings cog at the top-right in game for Recenter, Share log, performance controls, and settings.");
 
         col = settingsPanel(pages);
+        LinearLayout data = col;
+        col = card(data);
         col.addView(section("Saves"));
         hint(col, "Import a Vita, Vita3K, Vita3K+, or Gravity Rush Recomp save. Your current save is backed up before replacement.");
 
-        Button imp = new Button(this);
-        imp.setText("Import save");
-        imp.setAllCaps(false);
-        imp.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("Import save")
-                .setMessage("Pick one Gravity Rush savedata folder (usually PCSA00011), or a ZIP of that folder or a port export. The first raw Vita import may download support files. Saves are never uploaded.")
-                .setPositiveButton("Folder", (d, w) -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_TREE))
-                .setNeutralButton("Zip file", (d, w) -> {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType("*/*");
-                    startActivityForResult(i, REQ_SAVE_ZIP);
-                })
-                .setNegativeButton("Cancel", null).show());
-        col.addView(imp);
-        Button exp = new Button(this);
-        exp.setText("Export save as ZIP");
-        exp.setAllCaps(false);
-        exp.setOnClickListener(v -> {
+        importSave = actionButton(col, "Import a save", false, this::showSaveImportOptions);
+        exportSave = actionButton(col, "Export save as ZIP", false, () -> {
+            if (isLauncherBusy()) return;
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/zip");
             i.putExtra(Intent.EXTRA_TITLE, "gravity_rush_save.zip");
             startActivityForResult(i, REQ_SAVE_OUT);
         });
-        col.addView(exp);
 
         if (BuildConfig.GR_BOOTSTRAP) {
+            col = card(data);
             col.addView(section("Compiled build"));
             hint(col, "Moves compiled game code and shaders; game data and saves are separate; device GPU drivers are not copied.");
             importCompiledBuild = actionButton(col, "Import compiled build ZIP", false, this::confirmBuildImport);
             exportCompiledBuild = actionButton(col, "Export compiled build ZIP", false, () -> pickBuildTransfer(true));
-            refreshBuildTransferButtons();
         }
 
+        col = card(data);
         col.addView(section("Installed game"));
         if (BuildConfig.GR_BOOTSTRAP) {
             hint(col, "Game files are installed. You can remove the original ZIP or PKG from Downloads.");
@@ -771,9 +814,8 @@ public class LauncherActivity extends Activity {
                 clearKeys.setText("Clear cached Vita keys");
                 clearKeys.setAllCaps(false);
                 clearKeys.setOnClickListener(v -> {
-                    if (PACKAGE_BUSY.get()) {
-                        showMessage("Import in progress", "Wait for the package import to finish before clearing its keys.");
-                    } else if (vitaKeyCache().delete()) {
+                    if (isLauncherBusy()) return;
+                    if (vitaKeyCache().delete()) {
                         ((ViewGroup) clearKeys.getParent()).removeView(clearKeys);
                     } else {
                         showMessage("Could not clear cached Vita keys", "Try again after restarting the app.");
@@ -786,14 +828,16 @@ public class LauncherActivity extends Activity {
             Button reimport = new Button(this);
             reimport.setText("Re-import from .pkg");
             reimport.setAllCaps(false);
-            reimport.setOnClickListener(v -> buildImportUi());
+            reimport.setOnClickListener(v -> { if (!isLauncherBusy()) buildImportUi(); });
             col.addView(reimport);
         }
         Button del = new Button(this);
         del.setText("Remove installed game files");
         del.setAllCaps(false);
         del.setTextColor(0xFFFFB4AB);
-        del.setOnClickListener(v -> new AlertDialog.Builder(this)
+        del.setOnClickListener(v -> {
+            if (isLauncherBusy()) return;
+            new AlertDialog.Builder(this)
                 .setTitle("Delete game data?")
                 .setMessage(BuildConfig.GR_BOOTSTRAP
                         ? "Removes the imported dump. Your saves and compiled game cache stay."
@@ -810,36 +854,55 @@ public class LauncherActivity extends Activity {
                         runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) showMessage("Could not delete game data", e.getMessage()); });
                     }
                 }).start())
-                .setNegativeButton("Cancel", null).show());
+                .setNegativeButton("Cancel", null).show();
+        });
         col.addView(del);
         hint(col, "Keeps your saves" + (BuildConfig.GR_BOOTSTRAP ? " and compiled game cache." : "."));
 
         col = settingsPanel(pages);
-        col.addView(section("On-screen information"));
+        LinearLayout app = col;
+        if (BuildConfig.GR_BOOTSTRAP) {
+            LinearLayout updates = card(app);
+            updates.addView(section("Updates"));
+            addUpdateButton(updates);
+        }
+        col = card(app);
+        col.addView(section("Startup"));
+        col.addView(toggle("Go straight to the game", P_SKIP, false));
+        hint(col, "Skip this screen on startup. Open the in-game cog menu and choose "
+                + getString(R.string.menu_settings) + " to return.");
+        actionButton(col, "Run setup guide", false, () -> {
+            if (isLauncherBusy()) return;
+            prefs.edit().putBoolean(P_SETUP_COMPLETE, false).apply();
+            showSetup();
+        });
+        col = expandableCard(app, "Diagnostics");
         TextView overlayStatus = label(PerformanceOverlay.read(prefs).label(this), 13, dim);
         actionButton(col, getString(R.string.performance_overlay), false, () ->
                 PerformanceOverlay.choose(this, prefs, mode -> overlayStatus.setText(mode.label(this))));
         col.addView(overlayStatus);
         hint(col, "All visible modes record the same performance CSV.");
-        col.addView(section("Startup"));
-        col.addView(toggle("Go straight to the game", P_SKIP, false));
-        hint(col, "Skip this screen on startup. Open the in-game cog menu and choose Graphics & control settings to return.");
-        actionButton(col, "Run setup guide", false, () -> {
-            prefs.edit().putBoolean(P_SETUP_COMPLETE, false).apply();
-            showSetupStep(1);
-        });
-        col.addView(section("Troubleshooting"));
         col.addView(toggle("Detailed performance logging", P_PERF, false));
         hint(col, "Records GPU profiling details in a larger log. Leave off for normal play.");
-        addUpdateButton(col);
 
         TextView help = label("Tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
         help.setPadding(0, dp(16), 0, 0);
         col.addView(help);
 
         addSettingsNavigation(root, sv, pages);
+        refreshBuildTransferButtons();
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
+    }
+
+    private void showSaveImportOptions() {
+        if (isLauncherBusy()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Import save")
+                .setMessage("Pick one Gravity Rush savedata folder (usually PCSA00011), or a ZIP of that folder or a port export. The first raw Vita import may download support files. Saves are never uploaded.")
+                .setPositiveButton("Folder", (d, w) -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_TREE))
+                .setNeutralButton("Zip file", (d, w) -> openPicker(REQ_SAVE_ZIP))
+                .setNegativeButton("Cancel", null).show();
     }
 
     private static String tiltText(int deg) {
@@ -995,26 +1058,35 @@ public class LauncherActivity extends Activity {
         prefs.edit().putString(MainActivity.EXTRA_GPU_DRIVER_ID, driver == null ? "" : driver.id).apply();
     }
 
-    private Button driverButton(LinearLayout col, String title, Runnable action) {
-        Button button = new Button(this);
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setOnClickListener(v -> action.run());
-        col.addView(button);
-        return button;
+    private void addDriverSection(LinearLayout col) {
+        hint(col, "Start with the system driver. Try a custom driver only for graphics or compatibility problems.");
+        chooseDriver = actionButton(col, "Choose GPU driver", false, this::showDriverChooser);
+        importDriver = actionButton(col, "Import driver ZIP", false, () -> openPicker(REQ_DRIVER_ZIP));
+        fetchDriver = actionButton(col, "Download Turnip v27 R2", false, this::confirmTurnipFetch);
+        refreshDriverSection();
     }
 
     private void refreshDriverSection() {
-        boolean busy = driverWorker != null;
-        GpuDrivers.Driver driver = busy ? null : selectedDriver();
-        driverStatus.setText(busy ? "Installing GPU driver…" : driver == null ? SYSTEM_DRIVER : driver.label());
+        if (driverStatus != null || readyDriverDisclosure != null) {
+            GpuDrivers.Driver driver = selectedDriver();
+            String selection = driver == null ? SYSTEM_DRIVER : driver.label();
+            if (driverStatus != null) driverStatus.setText(selection);
+            if (readyDriverDisclosure != null) readyDriverDisclosure.setText("GPU driver: " + selection);
+        }
+        if (driverInstallStatus != null) {
+            driverInstallStatus.setVisibility(activeDriverInstall == null ? View.GONE : View.VISIBLE);
+        }
         refreshBuildTransferButtons();
-        chooseDriver.setEnabled(!busy);
-        importDriver.setEnabled(!busy);
-        fetchDriver.setEnabled(!busy);
+    }
+
+    private void addDriverInstallStatus(LinearLayout root) {
+        driverInstallStatus = label("Installing GPU driver…", 14, 0xFFA0AEC0);
+        driverInstallStatus.setVisibility(activeDriverInstall == null ? View.GONE : View.VISIBLE);
+        root.addView(driverInstallStatus);
     }
 
     private void showDriverChooser() {
+        if (isLauncherBusy()) return;
         GpuDrivers.Driver current = selectedDriver();
         List<GpuDrivers.Driver> drivers = GpuDrivers.list(this);
         String[] labels = new String[drivers.size() + 1];
@@ -1037,6 +1109,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void confirmTurnipFetch() {
+        if (isLauncherBusy()) return;
         new AlertDialog.Builder(this).setTitle("Fetch Turnip v27 R2")
                 .setMessage("Download StevenMXZ's Turnip v27 R2 from GitHub? The ZIP contains native GPU driver code that Gravity Rush will use on the next Play.")
                 .setPositiveButton("Fetch", (dialog, which) -> installDriver(null))
@@ -1044,21 +1117,23 @@ public class LauncherActivity extends Activity {
     }
 
     private void installDriver(Uri source) {
-        if (driverWorker != null || driverStatus == null) {
-            return;
-        }
-        driverWorker = new Thread(() -> {
+        if (isLauncherBusy() || !GpuDrivers.supportsCustomDrivers(this)) return;
+        Context context = getApplicationContext();
+        DriverInstallOperation op = new DriverInstallOperation();
+        activeDriverInstall = op;
+        refreshDriverSection();
+        new Thread(() -> {
             GpuDrivers.Driver driver = null;
             String error = null;
             try {
                 if (source == null) {
-                    driver = GpuDrivers.fetchTurnipR2(getApplicationContext());
+                    driver = GpuDrivers.fetchTurnipR2(context);
                 } else {
-                    try (InputStream in = getContentResolver().openInputStream(source)) {
+                    try (InputStream in = context.getContentResolver().openInputStream(source)) {
                         if (in == null) {
                             throw new IOException("The document provider could not open the ZIP.");
                         }
-                        driver = GpuDrivers.install(getApplicationContext(), in);
+                        driver = GpuDrivers.install(context, in);
                     }
                 }
             } catch (IOException | SecurityException e) {
@@ -1066,35 +1141,21 @@ public class LauncherActivity extends Activity {
             }
             GpuDrivers.Driver installed = driver;
             String message = error;
-            runOnUiThread(() -> {
-                driverWorker = null;
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                if (message == null) {
-                    selectDriver(installed);
-                }
-                refreshDriverSection();
-                if (message != null) {
-                    showMessage("Could not install GPU driver", message);
-                }
+            UPDATE_MAIN.post(() -> {
+                op.installed = installed;
+                op.error = message;
+                op.finished = true;
+                notifyPendingWork();
             });
-        }, "gr-driver-install");
-        refreshDriverSection();
-        driverWorker.start();
+        }, "gr-driver-install").start();
     }
 
     @Override
     protected void onDestroy() {
-        if (driverWorker != null) {
-            driverWorker.interrupt();
-        }
-        if (gameBuild != null) gameBuild.cancel();
+        resetContentViews();
         if (activeBuildTransfer != null && activeBuildTransfer.launcher.get() == this) {
-            activeBuildTransfer.cancelled = true;
             activeBuildTransfer.launcher.clear();
         }
-        if (BuildConfig.GR_BOOTSTRAP) cancelFlag = true;
         super.onDestroy();
     }
 
@@ -1129,9 +1190,6 @@ public class LauncherActivity extends Activity {
     private static final int REQ_PKG = 71, REQ_LIC = 72, REQ_SAVE_TREE = 73, REQ_SAVE_ZIP = 74, REQ_SAVE_OUT = 75;
     private static final int REQ_VITA_KEYS = 78;
     private static final String VITA_KEY_CACHE = "vita-import.grkeys";
-    // Recreation can leave a previous Activity's worker unwinding in this process.
-    private static final java.util.concurrent.atomic.AtomicBoolean PACKAGE_BUSY =
-            new java.util.concurrent.atomic.AtomicBoolean();
     private String filesDir;
     private Uri pkgUri;
     private Uri keysUri;
@@ -1140,11 +1198,12 @@ public class LauncherActivity extends Activity {
     private EditText zrifField;
     private TextView pkgLabel, licLabel;
     private Button startBtn;
-    private volatile boolean importing;
-    private volatile boolean cancelFlag;
 
     private void buildImportUi() {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!hasGameData() && prefs.getBoolean(P_SETUP_COMPLETE, false)) {
+            prefs.edit().putBoolean(P_SETUP_COMPLETE, false).apply();
+        }
         if (BuildConfig.GR_BOOTSTRAP) {
             buildDumpImportUi();
             return;
@@ -1153,8 +1212,13 @@ public class LauncherActivity extends Activity {
     }
 
     private void buildPkgImportUi() {
+        buildPkgImportUi(zrifField == null ? "" : zrifField.getText().toString());
+    }
+
+    private void buildPkgImportUi(String pastedZrif) {
+        resetContentViews();
         final int fg = Color.WHITE, dim = 0xFFA0AEC0;
-        setupActive = !prefs.getBoolean(P_SETUP_COMPLETE, false);
+        setupPage = SetupPage.GAME_FILES;
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF101820);
         sv.setFillViewport(true);
@@ -1162,25 +1226,18 @@ public class LauncherActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(24), dp(24), dp(24), dp(24));
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setupProgress(col);
         col.addView(label("Import a game package", 26, fg));
-        TextView sub = label(BuildConfig.GR_BOOTSTRAP
-                ? "You need your own Gravity Rush PKG and its matching license. Only PCSA00011 version 01.01 is supported."
-                : "Use your own Gravity Rush PKG and matching license. Only PCSA00011 version 01.01 is supported.", 13, dim);
-        sub.setPadding(0, 0, 0, dp(12));
-        col.addView(sub);
-        col.addView(section("1. Game package"));
-
-        Button pick = new Button(this);
-        pick.setText("Choose game PKG");
-        pick.setAllCaps(false);
-        pick.setOnClickListener(v -> openPicker(REQ_PKG));
-        col.addView(pick, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
-        pkgLabel = label(pkgUri == null ? "No file selected" : "Selected: " + displayName(pkgUri), 13, dim);
+        hint(col, "Use your own Gravity Rush PKG and matching license. Only PCSA00011 version 01.01 is supported.");
+        actionButton(col, "Choose PKG", false, () -> openPicker(REQ_PKG));
+        pkgLabel = label(pkgUri == null ? "No PKG selected" : "Selected: " + displayName(pkgUri), 13, dim);
         col.addView(pkgLabel);
+        actionButton(col, "Choose license file", false, () -> openPicker(REQ_LIC));
+        licLabel = label(licenseUri == null ? "No license file selected" : "License file: " + displayName(licenseUri), 13, dim);
+        col.addView(licLabel);
 
-        col.addView(section("2. License"));
-        hint(col, "Choose a work.bin / .rif file OR paste its zRIF text below.");
-        EditText previousZrif = zrifField;
+        LinearLayout other = expandableCard(col, "Other import options", keysUri != null || !pastedZrif.trim().isEmpty());
+        hint(other, "Paste zRIF text instead of choosing a work.bin or .rif file.");
         zrifField = new EditText(this);
         zrifField.setHint("zRIF text · Leave blank if using a license file");
         zrifField.setTextColor(fg);
@@ -1188,59 +1245,28 @@ public class LauncherActivity extends Activity {
         zrifField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         zrifField.setMinLines(2);
         zrifField.setMaxLines(4);
-        if (previousZrif != null) zrifField.setText(previousZrif.getText());
-        col.addView(zrifField);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        Button paste = new Button(this);
-        paste.setText("Paste");
-        paste.setAllCaps(false);
-        paste.setOnClickListener(v -> {
+        zrifField.setText(pastedZrif);
+        other.addView(zrifField);
+        actionButton(other, "Paste zRIF", false, () -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
                 CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
                 zrifField.setText(t == null ? "" : t.toString().trim());
             }
         });
-        Button lic = new Button(this);
-        lic.setText("Pick work.bin / .rif file");
-        lic.setAllCaps(false);
-        lic.setOnClickListener(v -> openPicker(REQ_LIC));
-        row.addView(paste);
-        row.addView(lic);
-        col.addView(row);
-        licLabel = label(licenseUri == null ? "" : "License file: " + displayName(licenseUri), 13, dim);
-        col.addView(licLabel);
         if (BuildConfig.GR_BOOTSTRAP) {
-            col.addView(section("3. Decryption keys"));
-            hint(col, "First import? Use Download Vita3K sources and import below. Have a local .grkeys file? Choose it here instead.");
-            Button keys = new Button(this);
-            keys.setText("Choose Vita key bundle");
-            keys.setAllCaps(false);
-            keys.setOnClickListener(v -> openPicker(REQ_VITA_KEYS));
-            col.addView(keys);
-            keysLabel = label(keysUri != null ? "Key bundle selected" :
-                    vitaKeyCache().isFile() ? "Cached keys ready · Start import works offline" : "No local keys · Use the download option below", 13, dim);
-            col.addView(keysLabel);
+            hint(other, "Choose a local .grkeys bundle to decrypt the package without downloading support.");
+            actionButton(other, "Choose Vita key bundle", false, () -> openPicker(REQ_VITA_KEYS));
+            keysLabel = label(keysUri != null ? "Selected: " + displayName(keysUri)
+                    : vitaKeyCache().isFile() ? "Cached keys ready" : "No local keys", 13, dim);
+            other.addView(keysLabel);
+            if (vitaKeyCache().isFile()) {
+                actionButton(other, "Refresh Vita3K support and import", false, () -> startImport(true));
+            }
+            hint(col, "Vita3K support is used to decrypt the PKG. Compiling the game is a separate offline step.");
         }
-        col.addView(section(BuildConfig.GR_BOOTSTRAP ? "4. Import" : "3. Import"));
-
-        startBtn = new Button(this);
-        startBtn.setText("Start import");
-        startBtn.setAllCaps(false);
-        startBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        startBtn.setOnClickListener(v -> startImport(false));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
-        slp.topMargin = dp(20);
-        col.addView(startBtn, slp);
-        if (BuildConfig.GR_BOOTSTRAP && keysUri == null && !vitaKeyCache().isFile()) startBtn.setVisibility(View.GONE);
-        if (BuildConfig.GR_BOOTSTRAP) {
-            Button download = new Button(this);
-            download.setText("Download Vita3K sources and import");
-            download.setAllCaps(false);
-            download.setOnClickListener(v -> startImport(true));
-            col.addView(download, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
-        }
+        startBtn = actionButton(col, "Import game", true, () -> startImport(needsVitaSupport()));
+        refreshImportAction();
         if (BuildConfig.GR_BOOTSTRAP || GameImporter.isComplete(filesDir)) {
             Button back = new Button(this);
             back.setText(BuildConfig.GR_BOOTSTRAP ? "Choose another import method" : "Back to settings");
@@ -1259,7 +1285,18 @@ public class LauncherActivity extends Activity {
         setContentView(sv);
     }
 
+    private boolean needsVitaSupport() {
+        return BuildConfig.GR_BOOTSTRAP && keysUri == null && !vitaKeyCache().isFile();
+    }
+
+    private void refreshImportAction() {
+        if (startBtn != null) {
+            startBtn.setText(needsVitaSupport() ? "Download Vita3K support and import" : "Import game");
+        }
+    }
+
     private void openPicker(int req) {
+        if (isLauncherBusy()) return;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
@@ -1294,8 +1331,8 @@ public class LauncherActivity extends Activity {
         }
         if (req == REQ_VITA_KEYS && BuildConfig.GR_BOOTSTRAP) {
             keysUri = u;
-            if (keysLabel != null) keysLabel.setText("Key bundle selected");
-            if (startBtn != null) startBtn.setVisibility(View.VISIBLE);
+            if (keysLabel != null) keysLabel.setText("Selected: " + displayName(u));
+            refreshImportAction();
             return;
         }
         if (req == REQ_DRIVER_ZIP) {
@@ -1318,12 +1355,12 @@ public class LauncherActivity extends Activity {
     }
 
     private void runSaveTransfer(int req, Uri uri) {
-        if (activeSaveTransfer != null) return;
+        if (isLauncherBusy()) return;
         Context context = getApplicationContext();
         File dir = new File(filesDir);
         SaveTransferOperation op = new SaveTransferOperation(req == REQ_SAVE_OUT);
         activeSaveTransfer = op;
-        refreshSaveTransferUi();
+        refreshBuildTransferButtons();
         new Thread(() -> {
             File tmp = null;
             SaveTransfer.PreparedSave prepared = null;
@@ -1453,24 +1490,38 @@ public class LauncherActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show();
     }
 
-    private boolean rejectBuildCacheWork() {
-        if (!BUILD_CACHE_BUSY.get() && activeBuildTransfer == null) return false;
-        showMessage("Compiled build busy", activeBuildTransfer != null
-                ? "Wait for the compiled build transfer to finish, or use Cancel to stop it."
-                : "Wait for the game build to finish, or use Cancel to stop it.");
-        return true;
+    private boolean isLauncherBusy() {
+        return activeGameImport != null || activeGameBuild != null || activeBuildTransfer != null
+                || activeDriverInstall != null || activeSaveTransfer != null || BUILD_CACHE_BUSY.get();
+    }
+
+    private void resetContentViews() {
+        renderedWork = null;
+        play = importSave = exportSave = buildOnDevice = updateButton = readyDriverDisclosure = null;
+        importCompiledBuild = exportCompiledBuild = chooseDriver = importDriver = fetchDriver = null;
+        driverStatus = driverInstallStatus = progressText = keysLabel = pkgLabel = licLabel = null;
+        progressBar = null;
+        zrifField = null;
+        startBtn = null;
     }
 
     private void refreshBuildTransferButtons() {
-        boolean busy = BUILD_CACHE_BUSY.get() || activeBuildTransfer != null || PACKAGE_BUSY.get()
-                || importing || activeSaveTransfer != null;
-        if (play != null) play.setEnabled(!busy && driverWorker == null);
-        if (importCompiledBuild != null) importCompiledBuild.setEnabled(!busy && driverWorker == null);
-        if (exportCompiledBuild != null) exportCompiledBuild.setEnabled(!busy && driverWorker == null);
+        boolean enabled = !isLauncherBusy();
+        if (play != null) play.setEnabled(enabled);
+        if (buildOnDevice != null) buildOnDevice.setEnabled(enabled);
+        if (importSave != null) importSave.setEnabled(enabled);
+        if (exportSave != null) exportSave.setEnabled(enabled);
+        if (importCompiledBuild != null) importCompiledBuild.setEnabled(enabled);
+        if (exportCompiledBuild != null) exportCompiledBuild.setEnabled(enabled);
+        if (chooseDriver != null) chooseDriver.setEnabled(enabled);
+        if (readyDriverDisclosure != null) readyDriverDisclosure.setEnabled(enabled);
+        if (importDriver != null) importDriver.setEnabled(enabled);
+        if (fetchDriver != null) fetchDriver.setEnabled(enabled);
+        if (startBtn != null) startBtn.setEnabled(enabled);
     }
 
     private void confirmBuildImport() {
-        if (rejectBuildCacheWork()) return;
+        if (isLauncherBusy()) return;
         new AlertDialog.Builder(this)
                 .setTitle("Import compiled build ZIP?")
                 .setMessage("This ZIP contains native game code that will run on your device. Only import your own export or one from someone you trust. File hashes detect corruption, not whether code is safe.\n\nThe cache must match this app's build version. Game data and saves are separate, and device GPU drivers are not copied.")
@@ -1479,7 +1530,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void pickBuildTransfer(boolean exporting) {
-        if (!BuildConfig.GR_BOOTSTRAP || rejectBuildCacheWork()) return;
+        if (!BuildConfig.GR_BOOTSTRAP || isLauncherBusy()) return;
         Intent intent = new Intent(exporting ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/zip");
@@ -1493,35 +1544,25 @@ public class LauncherActivity extends Activity {
 
     private void showBuildTransferUi(BuildTransferOperation operation) {
         operation.launcher = new WeakReference<>(this);
-        buildProgressUi(operation.exporting ? "Exporting compiled build" : "Importing compiled build",
-                () -> operation.cancelled = true);
+        buildProgressUi(operation, operation.exporting ? "Exporting compiled build" : "Importing compiled build",
+                () -> operation.cancelled = true, operation.cancelled);
         progressBar.setIndeterminate(true);
         progressText.setText(operation.cancelled ? "Cancelling..." : operation.progress);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    private void restoreAfterBuildTransfer() {
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (!hasGameData()) buildImportUi();
-        else if (!prefs.getBoolean(P_SETUP_COMPLETE, false)) showSetupStep(prefs.getInt(P_SETUP_STEP, 1));
+    private void restoreAfterPreparation(boolean fromSetup) {
+        if (fromSetup || requiresSetup()) showSetup();
         else buildUi();
     }
 
     private void startBuildTransfer(Uri uri, boolean exporting) {
-        if (!BuildConfig.GR_BOOTSTRAP || rejectBuildCacheWork()) return;
-        if (PACKAGE_BUSY.get() || importing || driverWorker != null) {
-            showMessage("Import in progress", "Wait for the current import to finish before transferring a compiled build.");
-            return;
-        }
+        if (!BuildConfig.GR_BOOTSTRAP || isLauncherBusy()) return;
         if (!hasGameData()) {
             showMessage("Import game data first", "Install your game data before transferring compiled game code and shaders.");
             return;
         }
-        if (!BUILD_CACHE_BUSY.compareAndSet(false, true)) {
-            rejectBuildCacheWork();
-            return;
-        }
-        BuildTransferOperation operation = new BuildTransferOperation(exporting);
+        BUILD_CACHE_BUSY.set(true);
+        BuildTransferOperation operation = new BuildTransferOperation(exporting, setupPage == SetupPage.PREPARE_GAME);
         activeBuildTransfer = operation;
         showBuildTransferUi(operation);
         Context application = getApplicationContext();
@@ -1529,11 +1570,10 @@ public class LauncherActivity extends Activity {
     }
 
     private static void runBuildTransfer(Context application, Uri uri, BuildTransferOperation operation) {
-        Handler main = new Handler(Looper.getMainLooper());
-        java.util.function.Consumer<String> progress = message -> main.post(() -> {
+        java.util.function.Consumer<String> progress = message -> UPDATE_MAIN.post(() -> {
             operation.progress = message;
             LauncherActivity launcher = operation.launcher.get();
-            if (launcher != null && !operation.cancelled && !launcher.isFinishing() && !launcher.isDestroyed()) {
+            if (launcher != null && launcher.renderedWork == operation && !operation.cancelled) {
                 launcher.progressText.setText(message);
             }
         });
@@ -1562,37 +1602,43 @@ public class LauncherActivity extends Activity {
         }
         final String failure = error;
         final boolean complete = ready;
-        main.post(() -> {
-            if (activeBuildTransfer == operation) activeBuildTransfer = null;
-            LauncherActivity launcher = operation.launcher.get();
-            operation.launcher.clear();
-            if (launcher == null || launcher.isFinishing() || launcher.isDestroyed()) return;
-            launcher.restoreAfterBuildTransfer();
-            if (failure != null) {
-                launcher.showMessage(operation.exporting ? "Could not export compiled build" : "Could not import compiled build",
-                        failure + (operation.exporting ? "\n\nDelete the incomplete export ZIP before trying again." : ""));
-            } else if (complete) {
-                launcher.showMessage(operation.exporting ? "Compiled build exported" : "Compatible compiled build ready",
-                        operation.exporting
-                                ? "The ZIP contains compiled game code and shaders. Move game data and saves separately. Only share it with someone who trusts you."
-                                : "Compatible compiled game code and shaders are ready. Your settings and saves are unchanged. Press Play when you're ready.");
-            } else if (operation.exporting) {
-                launcher.showMessage("Export cancelled", "Delete the incomplete export ZIP before trying again.");
-            }
+        UPDATE_MAIN.post(() -> {
+            operation.result = new WorkResult(complete, failure);
+            notifyPendingWork();
         });
     }
 
-    private void startImport(boolean downloadKeys) {
-        if (rejectBuildCacheWork()) return;
-        if (importing) {
-            return;
+    private void finishBuildTransfer(BuildTransferOperation op) {
+        activeBuildTransfer = null;
+        op.launcher.clear();
+        restoreAfterPreparation(op.fromSetup);
+        WorkResult result = op.result;
+        if (result.error() != null) {
+            showMessage(op.exporting ? "Could not export compiled build" : "Could not import compiled build",
+                    result.error() + (op.exporting ? "\n\nDelete the incomplete export ZIP before trying again." : ""));
+        } else if (result.success()) {
+            if (!op.exporting && (op.fromSetup ? setupPage != SetupPage.READY
+                    : GameBuild.find(this, selectedFrameRate()) == null)) {
+                showPreparationMissing();
+            } else if (!op.fromSetup) {
+                showMessage(op.exporting ? "Compiled build exported" : "Compatible compiled build ready",
+                        op.exporting
+                                ? "The ZIP contains compiled game code and shaders. Move game data and saves separately. Only share it with someone who trusts you."
+                                : "Compatible compiled game code and shaders are ready. Your settings and saves are unchanged. Press Play when you're ready.");
+            }
+        } else if (op.exporting) {
+            showMessage("Export cancelled", "Delete the incomplete export ZIP before trying again.");
         }
+    }
+
+    private void startImport(boolean downloadKeys) {
+        if (isLauncherBusy()) return;
         if (pkgUri == null) {
-            showMessage("No package", "Choose the game's PKG file in step 1 first.");
+            showMessage("No package", "Choose the game's PKG file first.");
             return;
         }
         if (BuildConfig.GR_BOOTSTRAP && !downloadKeys && keysUri == null && !vitaKeyCache().isFile()) {
-            showMessage("No Vita key bundle", "Choose a local key bundle or use Download Vita3K sources and import.");
+            showMessage("No Vita key bundle", "Choose a local key bundle or download Vita3K support.");
             return;
         }
         final String pastedZrif = zrifField.getText().toString().trim();
@@ -1601,128 +1647,98 @@ public class LauncherActivity extends Activity {
             showMessage("No license", "Paste the zRIF text or pick the work.bin / .rif file.");
             return;
         }
-        if (!PACKAGE_BUSY.compareAndSet(false, true)) {
-            showMessage("Import in progress", "Wait for the previous package import to finish.");
-            return;
-        }
-        buildProgressUi("Importing Gravity Rush", () -> cancelFlag = true);
-        importing = true;
-        cancelFlag = false;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        final Uri selectedPackage = pkgUri;
-        final Uri selectedKeys = keysUri;
-        new Thread(() -> {
-            final GameImporter.Listener progress = (phase, done, total, item) -> {
-                int pct = total > 0 ? (int) (done * 1000 / total) : 0;
-                int overall;
-                String text;
-                switch (phase) {
-                    case GameImporter.PH_EXTRACT:
-                        overall = pct / 2;
-                        text = "Copying game files... " + (pct / 10) + "%\n" + item;
-                        break;
-                    case GameImporter.PH_DECRYPT:
-                        overall = 500 + pct / 2;
-                        text = "Decrypting game data... " + (pct / 10) + "%\n" + item;
-                        break;
-                    case GameImporter.PH_FINISH:
-                        overall = 1000;
-                        text = "Finishing...";
-                        break;
-                    default:
-                        overall = 0;
-                        text = "Preparing...";
-                }
-                final int o = overall;
-                final String t = text;
-                runOnUiThread(() -> {
-                    if (!cancelFlag && !isFinishing() && !isDestroyed()) {
-                        progressBar.setProgress(o);
-                        progressText.setText(t);
-                    }
-                });
-                return cancelFlag;
-            };
-            boolean ready = false;
-            String error = null;
-            try (ParcelFileDescriptor pkg = getContentResolver().openFileDescriptor(selectedPackage, "r")) {
-                if (pkg == null) throw new IOException("The file provider refused access to the package.");
-                long size = pkg.getStatSize();
-                if (size <= 0) {
-                    throw new IOException("Cannot read the package. Copy it to internal storage and select that copy.");
-                }
-                byte[] license = null;
-                if (selectedLicense != null) {
-                    try (InputStream in = getContentResolver().openInputStream(selectedLicense)) {
-                        if (in == null) throw new IOException("Cannot open the license file.");
-                        byte[] buf = new byte[8192];
-                        int n = 0, k;
-                        while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) n += k;
-                        license = java.util.Arrays.copyOf(buf, n);
-                    }
-                }
-                byte[] rif = license != null && license.length >= 0x100 && license.length <= 0x400 ? license : null;
-                String zrif = pastedZrif;
-                if (rif == null && zrif.isEmpty() && license != null) {
-                    zrif = new String(license, java.nio.charset.StandardCharsets.US_ASCII).trim();
-                }
-                if (rif == null && zrif.isEmpty()) throw new IOException("The selected license is empty.");
-                if (cancelFlag) throw new java.util.concurrent.CancellationException();
-                File root = new File(filesDir);
-                if (BuildConfig.GR_BOOTSTRAP) DecryptedDump.reclaimPackageStages(root.toPath());
-                long free = root.getUsableSpace();
-                long need = size + (size >> 4) + (200L << 20);
-                if (free < need) {
-                    throw new IOException(String.format(Locale.US,
-                            "Importing needs about %.1f GB free, only %.1f GB available.", need / 1e9, free / 1e9));
-                }
-                if (zrif.isEmpty()) zrif = null;
-                if (BuildConfig.GR_BOOTSTRAP) {
-                    importBootstrapPackage(pkg, size, zrif, rif, selectedKeys, downloadKeys, progress);
-                } else {
-                    GameImporter.run(pkg.getFd(), size, zrif, rif, null, filesDir, progress);
-                }
-                ready = true;
-            } catch (java.util.concurrent.CancellationException ignored) {
-            } catch (IOException | SecurityException e) {
-                error = e.getMessage();
-                if (error == null) error = e.getClass().getSimpleName();
-            } finally {
-                PACKAGE_BUSY.set(false);
-            }
-            final boolean installed = ready;
-            final String failure = error;
-            runOnUiThread(() -> {
-                importing = false;
-                if (isFinishing() || isDestroyed()) return;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (installed) {
-                    pkgUri = null;
-                    keysUri = null;
-                    licenseUri = null;
-                    Toast.makeText(this, "Game imported. You can delete the .pkg now.", Toast.LENGTH_LONG).show();
-                    afterGameImport();
-                } else {
-                    buildPkgImportUi();
-                    if (failure != null) showMessage("Import failed", failure);
-                }
-            });
-        }, "gr-import").start();
+        Bundle form = capturePkgForm();
+        form.putBoolean("firstImport", !hasGameData());
+        GameImportOperation op = new GameImportOperation(ImportKind.PACKAGE, form);
+        activeGameImport = op;
+        Context context = getApplicationContext();
+        File root = new File(filesDir);
+        Uri selectedPackage = pkgUri;
+        Uri selectedKeys = keysUri;
+        showGameImportUi(op);
+        new Thread(() -> runPackageImport(op, context, root, selectedPackage, selectedLicense,
+                selectedKeys, pastedZrif, downloadKeys), "gr-import").start();
     }
 
-    private void importBootstrapPackage(ParcelFileDescriptor pkg, long size, String zrif, byte[] rif,
-                                        Uri keysUri, boolean downloadKeys, GameImporter.Listener progress) throws IOException {
-        java.nio.file.Path root = new File(filesDir).toPath();
+    private static void runPackageImport(GameImportOperation op, Context context, File root, Uri selectedPackage,
+                                         Uri selectedLicense, Uri selectedKeys, String pastedZrif, boolean downloadKeys) {
+        GameImporter.Listener progress = (phase, done, total, item) -> {
+            int pct = total > 0 ? (int) (done * 1000 / total) : 0;
+            switch (phase) {
+                case GameImporter.PH_EXTRACT:
+                    postImportProgress(op, pct / 2, "Copying game files... " + (pct / 10) + "%\n" + item);
+                    break;
+                case GameImporter.PH_DECRYPT:
+                    postImportProgress(op, 500 + pct / 2, "Decrypting game data... " + (pct / 10) + "%\n" + item);
+                    break;
+                case GameImporter.PH_FINISH:
+                    postImportProgress(op, 1000, "Finishing...");
+                    break;
+                default:
+                    postImportProgress(op, 0, "Preparing...");
+            }
+            return op.cancelled;
+        };
+        boolean ready = false;
+        String error = null;
+        try (ParcelFileDescriptor pkg = context.getContentResolver().openFileDescriptor(selectedPackage, "r")) {
+            if (pkg == null) throw new IOException("The file provider refused access to the package.");
+            long size = pkg.getStatSize();
+            if (size <= 0) {
+                throw new IOException("Cannot read the package. Copy it to internal storage and select that copy.");
+            }
+            byte[] license = null;
+            if (selectedLicense != null) {
+                try (InputStream in = context.getContentResolver().openInputStream(selectedLicense)) {
+                    if (in == null) throw new IOException("Cannot open the license file.");
+                    byte[] buf = new byte[8192];
+                    int n = 0, k;
+                    while (n < buf.length && (k = in.read(buf, n, buf.length - n)) > 0) n += k;
+                    license = java.util.Arrays.copyOf(buf, n);
+                }
+            }
+            byte[] rif = license != null && license.length >= 0x100 && license.length <= 0x400 ? license : null;
+            String zrif = pastedZrif;
+            if (rif == null && zrif.isEmpty() && license != null) {
+                zrif = new String(license, java.nio.charset.StandardCharsets.US_ASCII).trim();
+            }
+            if (rif == null && zrif.isEmpty()) throw new IOException("The selected license is empty.");
+            if (op.cancelled) throw new java.util.concurrent.CancellationException();
+            if (BuildConfig.GR_BOOTSTRAP) DecryptedDump.reclaimPackageStages(root.toPath());
+            long free = root.getUsableSpace();
+            long need = size + (size >> 4) + (200L << 20);
+            if (free < need) {
+                throw new IOException(String.format(Locale.US,
+                        "Importing needs about %.1f GB free, only %.1f GB available.", need / 1e9, free / 1e9));
+            }
+            if (zrif.isEmpty()) zrif = null;
+            if (BuildConfig.GR_BOOTSTRAP) {
+                importBootstrapPackage(op, context, root, pkg, size, zrif, rif, selectedKeys, downloadKeys, progress);
+            } else {
+                GameImporter.run(pkg.getFd(), size, zrif, rif, null, root.getPath(), progress);
+            }
+            ready = true;
+        } catch (java.util.concurrent.CancellationException ignored) {
+        } catch (IOException | SecurityException e) {
+            error = errorMessage(e);
+        }
+        postImportResult(op, new WorkResult(ready, error));
+    }
+
+    private static void importBootstrapPackage(GameImportOperation op, Context context, File directory,
+                                               ParcelFileDescriptor pkg, long size, String zrif, byte[] rif,
+                                               Uri keysUri, boolean downloadKeys, GameImporter.Listener progress) throws IOException {
+        java.nio.file.Path root = directory.toPath();
         java.nio.file.Path staging = java.nio.file.Files.createTempDirectory(root, DecryptedDump.PACKAGE_STAGE_PREFIX);
         try {
             byte[] keys = downloadKeys
-                    ? VitaKeyDownload.download(() -> cancelFlag, this::showImportStatus)
-                    : readKeyBundle(keysUri);
+                    ? VitaKeyDownload.download(() -> op.cancelled, message -> postImportProgress(op, -1, message))
+                    : readKeyBundle(context, keysUri);
             try {
-                if (cancelFlag) throw new java.util.concurrent.CancellationException();
+                if (op.cancelled) throw new java.util.concurrent.CancellationException();
                 GameImporter.run(pkg.getFd(), size, zrif, rif, keys, staging.toString(), progress);
-                DecryptedDump.publishPackage(root, staging, () -> cancelFlag, this::showImportStatus);
-                if (downloadKeys) cacheVitaKeys(keys);
+                DecryptedDump.publishPackage(root, staging, () -> op.cancelled, message -> postImportProgress(op, -1, message));
+                if (downloadKeys) cacheVitaKeys(context, keys);
             } finally {
                 java.util.Arrays.fill(keys, (byte) 0);
             }
@@ -1731,18 +1747,64 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void showImportStatus(String message) {
-        runOnUiThread(() -> {
-            if (!cancelFlag && !isFinishing() && !isDestroyed()) progressText.setText(message);
+    private static void postImportProgress(GameImportOperation op, int done, String message) {
+        UPDATE_MAIN.post(() -> {
+            if (done >= 0) op.done = done;
+            op.progress = message;
+            LauncherActivity launcher = currentLauncher.get();
+            if (launcher != null && launcher.renderedWork == op && !op.cancelled) {
+                launcher.updateGameImportProgress(op);
+            }
         });
     }
 
-    private File vitaKeyCache() {
-        return new File(getNoBackupFilesDir(), VITA_KEY_CACHE);
+    private static void postImportResult(GameImportOperation op, WorkResult result) {
+        UPDATE_MAIN.post(() -> {
+            op.result = result;
+            notifyPendingWork();
+        });
     }
 
-    private void cacheVitaKeys(byte[] keys) {
-        android.util.AtomicFile cache = new android.util.AtomicFile(vitaKeyCache());
+    private void showGameImportUi(GameImportOperation op) {
+        boolean pkg = op.kind == ImportKind.PACKAGE;
+        buildProgressUi(op, pkg ? "Importing Gravity Rush" : "Importing decrypted ZIP",
+                () -> op.cancelled = true, op.cancelled);
+        progressBar.setIndeterminate(!pkg);
+        if (!op.cancelled) updateGameImportProgress(op);
+    }
+
+    private void updateGameImportProgress(GameImportOperation op) {
+        progressBar.setProgress(op.done);
+        progressText.setText(op.progress);
+    }
+
+    private void finishGameImport(GameImportOperation op) {
+        activeGameImport = null;
+        boolean pkg = op.kind == ImportKind.PACKAGE;
+        if (op.result.success()) {
+            pkgUri = keysUri = licenseUri = null;
+            if (pkg) Toast.makeText(this, "Game imported. You can delete the .pkg now.", Toast.LENGTH_LONG).show();
+            afterGameImport();
+        } else if (pkg) {
+            restorePkgForm(op.pkgForm);
+        } else {
+            buildImportUi();
+        }
+        if (!op.cancelled && op.result.error() != null) {
+            showMessage(pkg ? "Import failed" : "Could not import dump", op.result.error());
+        }
+    }
+
+    private File vitaKeyCache() {
+        return vitaKeyCache(this);
+    }
+
+    private static File vitaKeyCache(Context context) {
+        return new File(context.getNoBackupFilesDir(), VITA_KEY_CACHE);
+    }
+
+    private static void cacheVitaKeys(Context context, byte[] keys) {
+        android.util.AtomicFile cache = new android.util.AtomicFile(vitaKeyCache(context));
         java.io.FileOutputStream out = null;
         try {
             out = cache.startWrite();
@@ -1754,10 +1816,10 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private byte[] readKeyBundle(Uri uri) throws IOException {
+    private static byte[] readKeyBundle(Context context, Uri uri) throws IOException {
         byte[] buf = new byte[8193];
-        try (InputStream in = uri == null ? new java.io.FileInputStream(vitaKeyCache())
-                : getContentResolver().openInputStream(uri)) {
+        try (InputStream in = uri == null ? new java.io.FileInputStream(vitaKeyCache(context))
+                : context.getContentResolver().openInputStream(uri)) {
             if (in == null) throw new IOException("Cannot open the Vita key bundle.");
             int count = 0;
             while (count < buf.length) {
@@ -1775,8 +1837,10 @@ public class LauncherActivity extends Activity {
     private ProgressBar progressBar;
     private TextView progressText;
 
-    private void buildProgressUi(String title, Runnable stop) {
-        updateButton = null;
+    private void buildProgressUi(Object operation, String title, Runnable stop, boolean cancelled) {
+        resetContentViews();
+        renderedWork = operation;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(0xFF101820);
@@ -1788,12 +1852,13 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(20);
         col.addView(progressBar, lp);
-        progressText = label("Preparing...", 14, 0xFFA0AEC0);
+        progressText = label(cancelled ? "Cancelling..." : "Preparing...", 14, 0xFFA0AEC0);
         progressText.setPadding(0, dp(12), 0, dp(12));
         col.addView(progressText);
         Button cancel = new Button(this);
         cancel.setText("Cancel");
         cancel.setAllCaps(false);
+        cancel.setEnabled(!cancelled);
         cancel.setOnClickListener(v -> {
             stop.run();
             cancel.setEnabled(false);
@@ -1809,16 +1874,16 @@ public class LauncherActivity extends Activity {
             Toast.makeText(this, "Transfer in progress. Use Cancel to stop it.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (gameBuild != null) {
+        if (activeGameBuild != null) {
             Toast.makeText(this, "Build in progress. Use Cancel to stop it.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (importing) {
+        if (activeGameImport != null) {
             Toast.makeText(this, "Import in progress - use Cancel to stop it.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (setupActive && hasGameData() && setupStep > 1) {
-            showSetupStep(setupStep - 1);
+        if (activeDriverInstall != null) {
+            Toast.makeText(this, "Wait for the GPU driver installation to finish.", Toast.LENGTH_SHORT).show();
             return;
         }
         if (BuildConfig.GR_BOOTSTRAP && !hasGameData() && zrifField != null) {
@@ -1829,32 +1894,21 @@ public class LauncherActivity extends Activity {
     }
 
     private void startGame() {
-        if (activeSaveTransfer != null) return;
-        if (rejectBuildCacheWork()) return;
-        if (PACKAGE_BUSY.get() || importing) {
-            showMessage("Import in progress", "Wait for the game import to finish before playing.");
-            return;
-        }
-        if (BuildConfig.GR_BOOTSTRAP && !hasGameData()) {
+        if (isLauncherBusy()) return;
+        if (!hasGameData()) {
             buildImportUi();
             return;
         }
         int rate = selectedFrameRate();
         if (BuildConfig.GR_BOOTSTRAP && GameBuild.find(this, rate) == null) {
-            if (gameBuild != null) return;
-            if (GameBuild.canReuseLegacy(this)) {
-                if (play == null || !play.isAttachedToWindow()) buildUi();
-                new AlertDialog.Builder(this).setTitle("Reuse the previous game build?")
-                        .setMessage("Choose Reuse only if the saved build came from the compatible Vita3K-source download version of this app. Older builds did not record their inputs. If you are unsure, rebuild.")
-                        .setPositiveButton("Reuse", (d, w) -> prepareGame(true))
-                        .setNeutralButton("Rebuild", (d, w) -> prepareGame(false))
-                        .setNegativeButton("Cancel", null)
-                        .show();
-            } else {
-                prepareGame(false);
-            }
+            chooseLocalBuild(false);
             return;
         }
+        writeSettingsFile();
+        launchGame(rate);
+    }
+
+    private void launchGame(int rate) {
         Class<?> cls = BuildConfig.GR_BOOTSTRAP || rate == 30 ? Game30Activity.class :
                 rate == 60 ? Game60Activity.class : Game120Activity.class;
         Intent i = new Intent(this, cls);
@@ -1870,21 +1924,44 @@ public class LauncherActivity extends Activity {
         finish();
     }
 
+    private void chooseLocalBuild(boolean fromSetup) {
+        if (isLauncherBusy()) return;
+        if (!hasGameData()) {
+            showSetup();
+            return;
+        }
+        if (GameBuild.canReuseLegacy(this)) {
+            if (!fromSetup && (play == null || !play.isAttachedToWindow())) buildUi();
+            new AlertDialog.Builder(this).setTitle("Reuse the previous game build?")
+                    .setMessage("Choose Reuse only if the saved build came from the compatible Vita3K-source download version of this app. Older builds did not record their inputs. If you are unsure, rebuild.")
+                    .setPositiveButton("Reuse", (d, w) -> prepareGame(true, fromSetup))
+                    .setNeutralButton("Rebuild", (d, w) -> prepareGame(false, fromSetup))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        } else {
+            prepareGame(false, fromSetup);
+        }
+    }
+
+    private void showPreparationMissing() {
+        showMessage("Could not prepare game", "No compatible compiled build is available for the selected frame rate.");
+    }
+
     private boolean hasGameData() {
         return BuildConfig.GR_BOOTSTRAP
                 ? DecryptedDump.isInstalled(new File(filesDir).toPath()) : GameImporter.isComplete(filesDir);
     }
 
     private void buildDumpImportUi() {
-        zrifField = null;
-        setupActive = !prefs.getBoolean(P_SETUP_COMPLETE, false);
+        resetContentViews();
+        setupPage = SetupPage.GAME_FILES;
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF101820);
         scroll.setFillViewport(true);
         LinearLayout col = column();
         col.setPadding(dp(24), dp(20), dp(24), dp(24));
         scroll.addView(col);
-        setupProgress(col, 0);
+        setupProgress(col);
         LinearLayout hero = new LinearLayout(this);
         hero.setGravity(Gravity.CENTER_VERTICAL);
         ImageView icon = new ImageView(this);
@@ -1895,58 +1972,43 @@ public class LauncherActivity extends Activity {
         hero.addView(icon, iconSize);
         hero.addView(label("Set up Gravity Rush", 28, Color.WHITE));
         col.addView(hero);
-        hint(col, "Bring your own copy: PCSA00011 version 01.01. We'll help you import it and choose your settings.");
+        hint(col, "Use your own copy of Gravity Rush, PCSA00011 version 01.01.");
         LinearLayout dump = card(col);
-        dump.addView(section("I have a decrypted ZIP"));
+        dump.addView(section("Decrypted game ZIP"));
         hint(dump, "Contains eboot.bin.elf, Gravite.psarc, and args.txt. No license or Vita keys needed.");
         actionButton(dump, "Choose decrypted dump ZIP", true, () -> openPicker(REQ_DECRYPTED_ZIP));
         LinearLayout pkg = card(col);
-        pkg.addView(section("I have a PKG + license"));
+        pkg.addView(section("PKG + license"));
         hint(pkg, "Use your game package and matching work.bin, .rif, or zRIF. We'll guide you through decryption.");
         actionButton(pkg, "Import PKG + license", false, this::buildPkgImportUi);
-        col.addView(section("What happens next?"));
-        hint(col, "Graphics → Controls → Ready. First Play builds the game locally. No emulator or separate Termux install is needed.");
         addUpdateButton(col);
         setContentView(scroll);
     }
 
     private void importDump(Uri uri) {
-        if (rejectBuildCacheWork()) return;
-        if (importing) return;
-        importing = true;
-        cancelFlag = false;
-        buildProgressUi("Importing decrypted dump", () -> cancelFlag = true);
-        progressBar.setIndeterminate(true);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (isLauncherBusy()) return;
+        GameImportOperation op = new GameImportOperation(ImportKind.DECRYPTED_ZIP, null);
+        activeGameImport = op;
+        Context context = getApplicationContext();
+        java.nio.file.Path root = new File(filesDir).toPath();
+        showGameImportUi(op);
         new Thread(() -> {
             String error = null;
             boolean installed = false;
-            try (java.io.InputStream hash = getAssets().open("elf.sha256");
-                 java.io.InputStream dump = getContentResolver().openInputStream(uri)) {
+            try (InputStream hash = context.getAssets().open("elf.sha256");
+                 InputStream dump = context.getContentResolver().openInputStream(uri)) {
                 if (dump == null) throw new IOException("The file provider could not open the dump.");
                 byte[] bytes = new byte[65];
                 new java.io.DataInputStream(hash).readFully(bytes);
                 String expected = new String(bytes, java.nio.charset.StandardCharsets.US_ASCII).trim();
-                DecryptedDump.install(dump, new File(filesDir).toPath(), expected, () -> cancelFlag,
-                        message -> runOnUiThread(() -> {
-                            if (!cancelFlag && !isDestroyed() && !isFinishing()) progressText.setText(message);
-                        }));
+                DecryptedDump.install(dump, root, expected, () -> op.cancelled,
+                        message -> postImportProgress(op, -1, message));
                 installed = true;
             } catch (java.util.concurrent.CancellationException ignored) {
             } catch (IOException | IllegalArgumentException | SecurityException e) {
-                error = e.getMessage();
-                if (error == null) error = e.getClass().getSimpleName();
+                error = errorMessage(e);
             }
-            String failure = error;
-            boolean ready = installed;
-            runOnUiThread(() -> {
-                importing = false;
-                if (isFinishing() || isDestroyed()) return;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (ready) afterGameImport();
-                else buildImportUi();
-                if (failure != null) showMessage("Could not import dump", failure);
-            });
+            postImportResult(op, new WorkResult(installed, error));
         }, "gr-dump-import").start();
     }
 
@@ -1959,53 +2021,115 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void prepareGame(boolean reuseLegacy) {
-        if (gameBuild != null || rejectBuildCacheWork()) return;
-        if (!BUILD_CACHE_BUSY.compareAndSet(false, true)) {
-            rejectBuildCacheWork();
-            return;
-        }
-        GameBuild build = new GameBuild();
-        gameBuild = build;
-        buildProgressUi("Preparing Gravity Rush", build::cancel);
-        showGameBuildProgress(new GameBuild.Progress(1, 0, 0, "Unpacking offline build tools"));
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private void prepareGame(boolean reuseLegacy, boolean fromSetup) {
+        if (isLauncherBusy()) return;
+        BUILD_CACHE_BUSY.set(true);
+        GameBuildOperation op = new GameBuildOperation(fromSetup);
+        activeGameBuild = op;
+        Context context = getApplicationContext();
+        showGameBuildUi(op);
         File elf = new File(new File(filesDir, DecryptedDump.DIRECTORY), DecryptedDump.ELF);
         new Thread(() -> {
             String error = null;
             boolean built = false;
             try {
-                build.run(getApplicationContext(), elf, reuseLegacy, update -> runOnUiThread(() -> {
-                    if (gameBuild == build && !build.isCancelled() && !isFinishing() && !isDestroyed()) {
-                        showGameBuildProgress(update);
+                op.build.run(context, elf, reuseLegacy, update -> UPDATE_MAIN.post(() -> {
+                    op.progress = update;
+                    LauncherActivity launcher = currentLauncher.get();
+                    if (launcher != null && launcher.renderedWork == op && !op.build.isCancelled()) {
+                        launcher.showGameBuildProgress(update);
                     }
                 }));
                 built = true;
             } catch (java.util.concurrent.CancellationException e) {
                 // Keep the imported data. Play can retry the build.
-            } catch (IOException | InterruptedException e) {
-                error = e.getMessage();
-                if (error == null) error = e.getClass().getSimpleName();
+            } catch (IOException | InterruptedException | SecurityException e) {
+                error = errorMessage(e);
             } finally {
                 BUILD_CACHE_BUSY.set(false);
             }
-            String failure = error;
-            boolean ready = built;
-            runOnUiThread(() -> {
-                gameBuild = null;
-                LauncherActivity launcher = currentLauncher.get();
-                if (launcher != null && !launcher.isFinishing() && !launcher.isDestroyed()) {
-                    launcher.refreshBuildTransferButtons();
-                }
-                if (isFinishing() || isDestroyed()) return;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if (ready && !build.isCancelled()) {
-                    startGame();
-                } else {
-                    buildUi();
-                    if (failure != null && !build.isCancelled()) showMessage("Could not build Gravity Rush", failure);
-                }
+            WorkResult result = new WorkResult(built, error);
+            UPDATE_MAIN.post(() -> {
+                op.result = result;
+                notifyPendingWork();
             });
         }, "gr-game-build").start();
+    }
+
+    private void showGameBuildUi(GameBuildOperation op) {
+        boolean cancelled = op.build.isCancelled();
+        buildProgressUi(op, "Preparing Gravity Rush", op.build::cancel, cancelled);
+        if (!cancelled) showGameBuildProgress(op.progress);
+    }
+
+    private void finishGameBuild(GameBuildOperation op) {
+        activeGameBuild = null;
+        if (op.result.success() && !op.build.isCancelled()) {
+            if (op.fromSetup) {
+                showSetup();
+                if (setupPage != SetupPage.READY) showPreparationMissing();
+                return;
+            }
+            int rate = selectedFrameRate();
+            if (hasGameData() && GameBuild.find(this, rate) != null) {
+                writeSettingsFile();
+                launchGame(rate);
+                return;
+            }
+            restoreAfterPreparation(false);
+            showPreparationMissing();
+        } else {
+            restoreAfterPreparation(op.fromSetup);
+            if (op.result.error() != null && !op.build.isCancelled()) {
+                showMessage("Could not build Gravity Rush", op.result.error());
+            }
+        }
+    }
+
+    private boolean renderPendingWork() {
+        if (activeGameImport != null) {
+            if (renderedWork != activeGameImport) showGameImportUi(activeGameImport);
+            else if (!activeGameImport.cancelled) updateGameImportProgress(activeGameImport);
+        } else if (activeGameBuild != null) {
+            if (renderedWork != activeGameBuild) showGameBuildUi(activeGameBuild);
+            else if (!activeGameBuild.build.isCancelled()) showGameBuildProgress(activeGameBuild.progress);
+        } else if (activeBuildTransfer != null) {
+            if (renderedWork != activeBuildTransfer) showBuildTransferUi(activeBuildTransfer);
+            else if (!activeBuildTransfer.cancelled) progressText.setText(activeBuildTransfer.progress);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private static void notifyPendingWork() {
+        LauncherActivity launcher = currentLauncher.get();
+        if (launcher != null && !launcher.isFinishing()) {
+            launcher.refreshPendingWork();
+            if (!launcher.isFinishing()) launcher.refreshUpdateUi();
+        }
+    }
+
+    private void refreshPendingWork() {
+        if (activeGameImport != null && activeGameImport.result != null) {
+            finishGameImport(activeGameImport);
+        } else if (activeGameBuild != null && activeGameBuild.result != null) {
+            finishGameBuild(activeGameBuild);
+        } else if (activeBuildTransfer != null && activeBuildTransfer.result != null) {
+            finishBuildTransfer(activeBuildTransfer);
+        } else if (activeDriverInstall != null && activeDriverInstall.finished) {
+            DriverInstallOperation op = activeDriverInstall;
+            activeDriverInstall = null;
+            if (op.error == null) selectDriver(op.installed);
+            refreshDriverSection();
+            if (op.error != null) showMessage("Could not install GPU driver", op.error);
+        } else {
+            renderPendingWork();
+        }
+        if (renderedWork == null) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private static String errorMessage(Exception e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 }

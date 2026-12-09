@@ -105,11 +105,11 @@ Copy the ZIP to the phone and choose **Choose decrypted dump ZIP**. The launcher
 
 ### Import a PKG and license
 
-Copy your PCSA00011 01.01 `.pkg` and its matching `work.bin` or `.rif` to the phone. Choose **Import PKG + license** and select both files. You can paste a zRIF instead of selecting a license file.
+Copy your PCSA00011 01.01 `.pkg` and its matching `work.bin` or `.rif` to the phone. Choose **Import PKG + license** and select both files. You can paste a zRIF under **Other import options** instead of selecting a license file.
 
-For the first import, connect to the internet and tap **Download Vita3K sources and import**. No `.grkeys` file is required. The app tries the current Vita3K sources first and uses a tested, checksum-verified revision if that fails. It does not install Vita3K, upload your game or license, or keep the source files.
+For the first import, connect to the internet and tap **Download Vita3K support and import**. No `.grkeys` file is required. The app tries the current Vita3K sources first and uses a tested, checksum-verified revision if that fails. The download is for PKG decryption, not compilation. It does not install Vita3K, upload your game or license, or keep the source files.
 
-After a successful import, the app saves the generated key bundle in private storage excluded from Android backups. For another import, select the PKG and license and tap **Start import** to use the cache offline. Selecting a local bundle overrides the cache for that import. **Clear cached Vita keys** under **Saves & data** removes the cache without touching the game or saves.
+After a successful import, the app saves the generated key bundle in private storage excluded from Android backups. For another import, select the PKG and license and tap **Import game** to use the cache offline. Selecting a local bundle overrides the cache for that import. **Clear cached Vita keys** under **Saves & data** removes the cache without touching the game or saves.
 
 If the download fails and you don't have cached keys, prepare a bundle from your local Vita3K checkout with its submodules populated. The bundle is specific to this port; `prod.keys` and `work.bin` are not substitutes.
 
@@ -117,13 +117,13 @@ If the download fails and you don't have cached keys, prepare a bundle from your
 python android/tools/gen_keys_private.py /path/to/local/vita3k --runtime-bundle /private/path/vita-import.grkeys
 ```
 
-Copy the resulting `.grkeys` file to your phone, tap **Choose Vita key bundle**, and then tap **Start import**. Keep the bundle private. Both import options validate the decrypted files before installing them. A different region or revision will not work.
+Copy the resulting `.grkeys` file to your phone, tap **Choose Vita key bundle** under **Other import options**, and then tap **Import game**. Keep the bundle private. Both import options validate the decrypted files before installing them. A different region or revision will not work.
 
 ### Build and play on the phone
 
-The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. The optional Vita3K source download needs a connection on the phone. ZIP import, PKG import with cached keys or a local bundle, and the first-Play game build work offline. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
+The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. The optional Vita3K support download needs a connection on the phone. ZIP import, PKG import with cached keys or a local bundle, and the game build work offline. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
 
-The first **Play** builds the shared 30/60 fps game library and translates the shaders. Keep the launcher open until the game starts. Switching frame rates uses the same output. APK updates reuse each compatible part separately: a shader update can translate shaders without recompiling the game, and a guest code or timing update can rebuild the library without translating unchanged shaders. Output and `last-build.log` live under app-private `files/game-build/`. The phone does not need Termux.
+On **Prepare game**, choose **Build on this device** to build the shared 30/60 fps game library and translate shaders. Keep the launcher open until **Ready to play** appears. Switching frame rates uses the same output. APK updates reuse each compatible part separately: a shader update can translate shaders without recompiling the game, and a guest code or timing update can rebuild the library without translating unchanged shaders. Output and `last-build.log` live under app-private `files/game-build/`. The phone does not need Termux.
 
 The 0.3.9 build reuses function discovery for both rates and compiles two C
 files at a time. The first **Play** after updating from 0.3.8 automatically
@@ -131,9 +131,9 @@ rebuilds the guest library once. If your shader cache is compatible, the
 launcher shows **Updating the game library; reusing shaders**. To skip that
 rebuild, import a compiled ZIP made with the 0.3.9 APK before pressing **Play**.
 
-First-time imports continue through **Import → Graphics → Controls → Ready**, with settings saved at each step. You can close the guide and resume it later. Existing installations keep their saved settings and go straight to the launcher. **Run setup guide** under **App** starts it again without changing your choices.
+First-time bootstrap setup goes through **Game files → Prepare game → Ready**. If the app finds a compatible cache, it goes straight to Ready after import. Importing a save or changing the GPU driver is optional before Play. The standard APK skips **Prepare game**. Existing installations keep their saved settings and open the launcher. **Run setup guide** under **App & help** starts it again without changing your choices.
 
-The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under Graphics, and performance logging is under App.
+The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App & help**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under **Graphics → Advanced display options** on supported devices. Performance logging is under **App & help → Diagnostics**.
 
 Bootstrap 0.3.8 restores both measured in-engine opening camera intervals at
 60 fps without changing movie playback speed. The first **Play** after updating
@@ -146,7 +146,7 @@ Updating from the Vita3K-source download build? Install over the old APK without
 
 ### Move a compiled build to another Android device
 
-On the source device, open **Saves & data → Export compiled build ZIP**. Install the same bootstrap release on the destination, import your game data, then choose **Import compiled build ZIP** under **Saves & data**. A compatible export skips guest compilation and shader translation on first Play. The app checks the build identities and file checksums before installing it; a different build recipe needs a fresh build.
+On the source device, open **Saves & data → Export compiled build ZIP**. Install the same bootstrap release on the destination, import your game data, then choose **Import compiled build ZIP** on **Prepare game**, or under **Saves & data** if setup is already complete. A compatible export skips guest compilation and shader translation. The app checks the build identities and file checksums before installing it; a different build recipe needs a fresh build.
 
 The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. [Transfer saves separately](#import-and-export-saves).
 
