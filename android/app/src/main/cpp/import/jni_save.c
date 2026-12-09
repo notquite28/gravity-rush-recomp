@@ -1,8 +1,8 @@
 #include <jni.h>
 #include "gr_save.h"
 
-JNIEXPORT jstring JNICALL Java_com_gravityport_app_VitaRawSave_nativeDecode(
-    JNIEnv *env, jclass cls, jstring source, jstring output, jbyteArray key_bytes) {
+JNIEXPORT jstring JNICALL Java_com_gravityport_app_VitaRawSave_nativeDecodeMixed(
+    JNIEnv *env, jclass cls, jstring source, jstring output, jbyteArray key_bytes, jint plaintext_slots) {
     (void)cls;
     uint8_t keys[32];
     char error[256] = "";
@@ -20,7 +20,7 @@ JNIEXPORT jstring JNICALL Java_com_gravityport_app_VitaRawSave_nativeDecode(
     (*env)->GetByteArrayRegion(env, key_bytes, 0, sizeof keys, (jbyte *)keys);
     int rc = 0;
     if (!(*env)->ExceptionCheck(env)) {
-        rc = gr_save_decode(src, dst, keys, error, sizeof error);
+        rc = gr_save_decode(src, dst, keys, (uint32_t)plaintext_slots, error, sizeof error);
     }
     volatile uint8_t *wipe = keys;
     for (size_t i = 0; i < sizeof keys; i++) wipe[i] = 0;

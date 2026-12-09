@@ -1332,7 +1332,8 @@ public class LauncherActivity extends Activity {
                     finishSaveTransfer(op, true, SaveTransfer.exportSave(context.getContentResolver(), dir, uri));
                     return;
                 }
-                SaveTransfer.RawDecoder decoder = (src, dst, cancelled) -> VitaRawSave.decode(src, dst, context, cancelled);
+                SaveTransfer.RawDecoder decoder = (src, dst, plaintextSlots, cancelled) ->
+                        VitaRawSave.decode(src, dst, plaintextSlots, context, cancelled);
                 if (req == REQ_SAVE_TREE) {
                     prepared = SaveTransfer.prepareImport(SaveTransfer.listTree(context.getContentResolver(), uri),
                             dir, decoder, () -> op.cancelled);

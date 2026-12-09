@@ -413,6 +413,7 @@ static bool index_outputs(const Blob *db, Icv *tables, unsigned ntables, Indexed
             const uint8_t *name = p + 16 + i * 72;
             const uint8_t *record = p + RECORDS + i * 16;
             if (!name[4] || !memchr(name + 4, 0, 68) || le16(record + 6) || le32(record + 12)) return false;
+            if (!le16(record + 4) && !le32(record + 8)) continue; /* vacant record */
             if (!le32(name) && !strcasecmp((const char *)name + 4, "sce_sys")) {
                 if (sys || !(le16(record + 4) & 0x8000)) return false;
                 sys = le32(record);
@@ -471,7 +472,8 @@ static int open_dir(int dir, const char *name) {
     return openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
 
-int gr_save_decode(const char *src, const char *dst, const uint8_t keys[32], char *error, size_t error_cap) {
+int gr_save_decode(const char *src, const char *dst, const uint8_t keys[32], uint32_t plaintext_slots,
+                   char *error, size_t error_cap) {
     int source = -1, sys = -1, pfs = -1, dest = -1, dest_sys = -1;
     DIR *icvs = NULL;
     Blob db = {0}, file = {0};
@@ -482,6 +484,8 @@ int gr_save_decode(const char *src, const char *dst, const uint8_t keys[32], cha
     uint8_t base[MAC];
     char name[16] = "", message[128];
     const char *failure = "Could not open staged Vita savedata.";
+    const uint32_t game_slots = (1u << GAME_SLOTS) - 1;
+    plaintext_slots &= game_slots;
     source = open_dir(AT_FDCWD, src);
     if (source < 0) goto done;
     sys = open_dir(source, "sce_sys");
@@ -518,32 +522,43 @@ int gr_save_decode(const char *src, const char *dst, const uint8_t keys[32], cha
         bool metadata = id == SDSLOT;
         const Indexed *entry = &indexed[id];
         unsigned mask = 1u << id;
+        if (plaintext_slots & mask) continue;
         bool required = entry->present || (active & mask);
         output_name(id, name);
         int rd = read_blob(metadata ? sys : source, name, MAX_FILE, &file);
-        if (rd || file.n % SECTOR || (entry->present &&
-            ((uint64_t)entry->size + SECTOR - 1) / SECTOR != file.n / SECTOR)) goto invalid_file;
-
+        /* A mixed backup may have a readable slot table. Use its active flags
+         * for completeness, but never emit unauthenticated metadata. */
+        bool plaintext_table = metadata && plaintext_slots && !rd && file.n == SDSL_SIZE &&
+                               !memcmp(file.p, "SDSL", 4) && le32(file.p + 8) == 256;
         Icv *chosen = NULL;
-        if (entry->present) {
-            chosen = find_icv(tables, count, entry->salt);
-            if (!chosen || !match_icv(chosen, file, base, false)) goto invalid_file;
-        } else {
-            for (unsigned i = 0; i < count; ++i) {
-                Icv *t = &tables[i];
-                if (t->reserved || !match_icv(t, file, base, true)) continue;
-                if (chosen) goto invalid_file;
-                chosen = t;
+        if (!plaintext_table) {
+            if (rd || file.n % SECTOR || (entry->present &&
+                ((uint64_t)entry->size + SECTOR - 1) / SECTOR != file.n / SECTOR)) goto invalid_file;
+            if (entry->present) {
+                chosen = find_icv(tables, count, entry->salt);
+                if (!chosen || !match_icv(chosen, file, base, false)) goto invalid_file;
+            } else {
+                for (unsigned i = 0; i < count; ++i) {
+                    Icv *t = &tables[i];
+                    if (t->reserved || !match_icv(t, file, base, true)) continue;
+                    if (chosen) goto invalid_file;
+                    chosen = t;
+                }
+                if (!chosen) goto invalid_file;
             }
-            if (!chosen) goto invalid_file;
+            xts_decrypt(file, base, chosen->salt);
         }
-        xts_decrypt(file, base, chosen->salt);
         if (metadata) {
             if (memcmp(file.p, "SDSL", 4) || le32(file.p + 8) != 256) goto invalid_file;
             file.n = SDSL_SIZE;
             for (unsigned i = 0; i < GAME_SLOTS; ++i) {
                 if (file.p[0x200 + i] > 1) goto invalid_file;
                 if (file.p[0x200 + i]) active |= 1u << i;
+            }
+            if (plaintext_table) {
+                free(file.p);
+                file = (Blob){0};
+                continue;
             }
         } else {
             uint32_t size = le32(file.p + 8);
@@ -579,7 +594,8 @@ invalid_file:
         file = (Blob){0};
     }
     failure = "No complete, unambiguous Gravity Rush save was found.";
-    if ((written & active) != active || !(written & ((1u << GAME_SLOTS) - 1))) goto done;
+    unsigned available = written | plaintext_slots;
+    if ((available & active) != active || !(available & game_slots)) goto done;
     failure = NULL;
 
 done:

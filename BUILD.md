@@ -148,7 +148,38 @@ Updating from the Vita3K-source download build? Install over the old APK without
 
 On the source device, open **Saves & data → Export compiled build ZIP**. Install the same bootstrap release on the destination, import your game data, then choose **Import compiled build ZIP** under **Saves & data**. A compatible export skips guest compilation and shader translation on first Play. The app checks the build identities and file checksums before installing it; a different build recipe needs a fresh build.
 
-The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. Transfer saves separately.
+The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. [Transfer saves separately](#import-and-export-saves).
+
+### Import and export saves
+
+These steps transfer progress, not the game itself. Finish Android setup
+first so the **Saves & data** tab is available. Raw retail Vita import and
+checkpoint selection require a build with the save updates listed under
+[Unreleased](CHANGELOG.md#unreleased).
+
+| Save source | What to copy to the Android device |
+| --- | --- |
+| Retail PS Vita, raw backup | Copy the entire `ux0:user/00/savedata/PCSA00011` folder for your Vita user. Keep `data*.bin`, `sce_sys` (including `sealedkey` and `sdslot.dat`), and `sce_pfs` (including `files.db` and `icv.db`) together. Copy the folder as-is or zip it without changing its layout. |
+| Retail PS Vita, decrypted backup | Copy the decrypted `PCSA00011` folder or zip it. Keep the checkpoint files and their slot information, usually `sce_sys/sdslot.dat`. Plaintext saves do not need the Vita integrity files. |
+| Vita3K or Vita3K+ | Close the game. In the emulator's [configured data directory](https://github.com/Vita3K/Vita3K/wiki/Configuration), look under `ux0/user/<user>/savedata/PCSA00011`, often with `00` as the user. Copy that folder or zip it. Keep the slot metadata supplied by your emulator, such as `sce_sys/sdslot.dat` or `SlotParam_*.bin`, alongside the `data*.bin` files. On Android, if your file picker cannot see the emulator's private directory, export or copy the save to Downloads before importing it. |
+| Another Gravity Rush Recomp installation | On the source device, choose **Saves & data → Export save as ZIP**. Copy the resulting ZIP as-is. This also moves a save between the standard app and the bootstrap, which use separate storage. |
+
+1. Put the folder or ZIP somewhere Android's picker can read, such as Downloads.
+   Use one save folder per import. Do not pick a game dump or a compiled build ZIP.
+2. In the launcher, choose **Saves & data → Import save → Folder** or **Zip file**.
+   The first raw Vita import needs internet access to fetch support files.
+   The app checks and decrypts the save on the device without uploading it.
+3. Choose the checkpoint you want if a list appears. A mixed backup can show
+   both readable and authenticated encrypted checkpoints. A recovered slot
+   without its original metadata is labeled **Recovered slot**. If only one
+   checkpoint with metadata is readable, the app installs it automatically.
+4. Press **Play**, then **Continue**. Continue loads the imported checkpoint.
+   This does not merge every slot into the in-game load list. The source
+   stays untouched, and the app keeps a backup of the previous save before
+   replacing it.
+
+To keep a separate copy before importing or moving devices, use **Export save as
+ZIP**. That ZIP contains the current port save, not the original Vita backup.
 
 ### Build the bootstrap cache on a PC
 

@@ -34,7 +34,7 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 | Screen | 960×544, 16:9 | Higher resolution, **widescreen** for modern phones (HUD placed at the edges) |
 | Controls | Vita buttons, touch, gyro | Bluetooth/USB **gamepads**, on-screen **touch controls**, phone **gyro** |
 | Graphics | Vita GPU | **Vulkan** (tested on Adreno 830 / Samsung Galaxy S25+, and NVIDIA on PC) |
-| Saves | Vita memory card | In-app save slots, **import/export** saves, import from a real Vita or Vita3K |
+| Saves | Vita memory card | In-app save slots and [Android save transfer](BUILD.md#import-and-export-saves) |
 
 ## What's different from upstream?
 
@@ -145,19 +145,18 @@ since the last save.
 
 To move devices, use **Saves & data → Export compiled build ZIP** on the source,
 then **Import compiled build ZIP** on the destination with the same compatible
-bootstrap release. Import the game data separately and transfer saves through
-the save controls. Compiled ZIPs contain game-derived native code; keep them
+bootstrap release. Import the game data separately. Compiled ZIPs contain
+game-derived native code, not saves. Keep them
 private and import only trusted exports. See [BUILD.md](BUILD.md) for import,
 transfer, driver, and performance instructions.
 
-Use **Saves & data → Import save** to open a Vita savedata folder or ZIP,
-including raw backups from a retail Vita. The first raw import needs internet
-access to fetch support files; decryption runs on the device and never uploads
-the save. If the app finds multiple checkpoints or a recovered slot without
-original slot information, pick the one you want. **Continue** opens that
-checkpoint. Import keeps a backup of the previous save and leaves the source
-untouched.
+### Import saves on Android
 
+Open **Saves & data → Import save** and choose **Folder** or **Zip file**.
+The [save transfer guide](BUILD.md#import-and-export-saves) shows what to copy
+from a retail Vita, Vita3K or Vita3K+, and another installation of the port.
+Choose a checkpoint when prompted, then use **Continue** in game. The app backs
+up the previous save and leaves the import source untouched.
 
 ---
 

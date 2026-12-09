@@ -18,7 +18,8 @@ final class VitaRawSave {
 
     private VitaRawSave() {}
 
-    static void decode(File source, File output, Context context, BooleanSupplier cancelled) throws IOException {
+    static void decode(File source, File output, int plaintextSlots, Context context,
+                       BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
         if (!GameImporter.load()) throw new IOException("The importer library is missing from this build.");
         byte[] keys = loadKeys(context, cancelled);
@@ -26,7 +27,7 @@ final class VitaRawSave {
             checkCancelled(cancelled);
             String error;
             try {
-                error = nativeDecode(source.getAbsolutePath(), output.getAbsolutePath(), keys);
+                error = nativeDecodeMixed(source.getAbsolutePath(), output.getAbsolutePath(), keys, plaintextSlots);
             } catch (UnsatisfiedLinkError e) {
                 throw new IOException("This build of the importer does not support raw Vita saves.", e);
             }
@@ -90,5 +91,5 @@ final class VitaRawSave {
         }
     }
 
-    private static native String nativeDecode(String source, String output, byte[] keys);
+    private static native String nativeDecodeMixed(String source, String output, byte[] keys, int plaintextSlots);
 }

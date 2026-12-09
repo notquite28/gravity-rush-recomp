@@ -2,8 +2,11 @@ package com.gravityport.app;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -14,7 +17,7 @@ public final class SaveTransferTest {
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
     };
     private static final byte[] AUX = {1, 2, 3};
-    private static final SaveTransfer.RawDecoder NO_RAW = (source, output, cancelled) -> {
+    private static final SaveTransfer.RawDecoder NO_RAW = (source, output, plaintextSlots, cancelled) -> {
         throw new AssertionError("Tried to decrypt a plaintext save");
     };
 
@@ -66,7 +69,7 @@ public final class SaveTransferTest {
             System.arraycopy(legacy, 0, table, 0x400 + 0x400, 0x34c); // Deleted slot with a stale block.
             List<SaveTransfer.Entry> multiple = List.of(file("PCSA00011/data0000.bin", DATA),
                     file("PCSA00011/sce_sys/slot0.bin", params('P')),
-                    file("PCSA00011/data0007.bin", padded), file("PCSA00011/data0001.bin", DATA),
+                    file("PCSA00011/data0007.bin", padded), unusedPayload("PCSA00011/data0001.bin"),
                     file("PCSA00011/SlotParam_1.bin", legacy), file("PCSA00011/SlotParam_7.bin", legacy),
                     file("PCSA00011/sce_sys/sdslot.dat", table));
             try (var staged = prepare(root, multiple)) {
@@ -108,7 +111,52 @@ public final class SaveTransferTest {
                 staged.install(0, () -> false);
             }
             same(root.resolve("save/data0000.bin"), DATA);
-            System.out.println("SaveTransfer: slot precedence, checkpoint selection, cancellation, truncation, and backup passed");
+            List<SaveTransfer.Entry> mixed = List.of(
+                    file("data0000.bin", DATA), file("sce_sys/slot0.bin", params('P')),
+                    file("data0007.bin", new byte[32]), file("SlotParam_7.bin", params('S')),
+                    file("sce_sys/sealedkey", new byte[1]), file("sce_pfs/files.db", new byte[1]),
+                    file("sce_pfs/icv.db/1.icv", new byte[1]));
+            try (var staged = SaveTransfer.prepareImport(mixed, root.toFile(), (source, output, plaintextSlots, cancelled) -> {
+                if (plaintextSlots != 1) throw new AssertionError("Wrong plaintext slot mask");
+                same(source.toPath().resolve("data0007.bin"), new byte[32]);
+                Files.createDirectory(output.toPath().resolve("sce_sys"));
+                byte[] decodedTable = table.clone();
+                decodedTable[0x200 + 8] = 0;
+                Files.write(output.toPath().resolve("sce_sys/sdslot.dat"), decodedTable);
+                Files.write(output.toPath().resolve("data0007.bin"), padded);
+                Files.write(output.toPath().resolve("data0020.bin"), AUX);
+            }, () -> false)) {
+                labels(staged, "P (slot 0)", "T (slot 7)");
+                if (staged.skippedUnreadable) throw new AssertionError("Recovered slot was reported as skipped");
+                staged.install(1, () -> false);
+            }
+            same(root.resolve("save/data0000.bin"), padded);
+            same(root.resolve("save/data0020.bin"), AUX);
+            try (var staged = SaveTransfer.prepareImport(mixed, root.toFile(), (source, output, plaintextSlots, cancelled) -> {
+                Files.write(output.toPath().resolve("data0007.bin"), padded);
+            }, () -> false)) {
+                labels(staged, "P (slot 0)", "S (slot 7)");
+            }
+            try (var staged = SaveTransfer.prepareImport(mixed, root.toFile(), (source, output, plaintextSlots, cancelled) -> {
+                throw new IOException("Could not authenticate this fixture.");
+            }, () -> false)) {
+                labels(staged, "P (slot 0)");
+                if (!staged.install(0, () -> false).contains("Could not authenticate this fixture.")) {
+                    throw new AssertionError("Raw decode failure was hidden");
+                }
+            }
+            same(root.resolve("save/data0000.bin"), DATA);
+            Path oversized = root.resolve("oversized.bin");
+            try (var channel = Files.newByteChannel(oversized, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                channel.position(64L * 1024 * 1024);
+                channel.write(ByteBuffer.wrap(new byte[1]));
+            }
+            SaveTransfer.Entry largePayload = new SaveTransfer.Entry() {
+                public String path() { return "data0000.bin"; }
+                public InputStream open() throws IOException { return Files.newInputStream(oversized); }
+            };
+            rejected(root, "savedata is too large", List.of(largePayload, file("sce_sys/slot0.bin", params('P'))));
+            System.out.println("SaveTransfer: plaintext and mixed checkpoints, eligibility, cancellation, truncation, and backup passed");
         } finally {
             SaveTransfer.deleteRec(root.toFile());
         }
@@ -124,6 +172,15 @@ public final class SaveTransferTest {
         return new SaveTransfer.Entry() {
             public String path() { return path; }
             public ByteArrayInputStream open() { return new ByteArrayInputStream(bytes); }
+        };
+    }
+
+    private static SaveTransfer.Entry unusedPayload(String path) {
+        return new SaveTransfer.Entry() {
+            public String path() { return path; }
+            public ByteArrayInputStream open() {
+                throw new AssertionError("Opened a deleted slot's payload");
+            }
         };
     }
 

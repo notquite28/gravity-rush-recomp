@@ -157,11 +157,11 @@ def exercise(decode, tmp):
     orphan_ct[23 * SECTOR + 17] ^= 1
     (src / "data0002.bin").write_bytes(orphan_ct)  # Same first sector, bad final sector.
 
-    def check(label, wanted):
+    def check(label, wanted, plaintext_slots=0):
         dest = tmp / label
         dest.mkdir()
         error = ctypes.create_string_buffer(256)
-        result = decode(os.fsencode(src), os.fsencode(dest), KEYS, error, len(error))
+        result = decode(os.fsencode(src), os.fsencode(dest), KEYS, plaintext_slots, error, len(error))
         actual = {p.relative_to(dest).as_posix(): p.read_bytes() for p in dest.rglob("*") if p.is_file()}
         if wanted is not None:
             assert result == 0, error.value.decode()
@@ -176,6 +176,24 @@ def exercise(decode, tmp):
     v5 = files_db(5, entries)
     db.write_bytes(v5)
     check("multipage-index", expected)
+
+    db.write_bytes(files_db(5, entries + [("DATA0001.BIN", 0, 9, 0, 0)]))
+    check("vacant-record-with-retained-salt", expected)
+    db.write_bytes(v5)
+
+    indexed_path = src / "data0000.bin"
+    indexed_ct = indexed_path.read_bytes()
+    indexed_path.write_bytes(indexed)
+    later = {name: data for name, data in expected.items() if name != "data0000.bin"}
+    check("mixed-without-plaintext-slot", None)
+    check("mixed-with-encrypted-table", later, plaintext_slots=1)
+    slots_path = src / "sce_sys/sdslot.dat"
+    slots_ct = slots_path.read_bytes()
+    slots_path.write_bytes(slots)
+    check("mixed-with-plaintext-table", {name: data for name, data in later.items() if name != "sce_sys/sdslot.dat"},
+          plaintext_slots=1)
+    slots_path.write_bytes(slots_ct)
+    indexed_path.write_bytes(indexed_ct)
 
     ambiguous = src / "data0003.bin"
     ambiguous.write_bytes((src / "data0001.bin").read_bytes())
@@ -210,7 +228,8 @@ def main():
                         "-shared", "-fPIC", str(native / "gr_save.c"), str(native / "gr_crypto.c"),
                         "-o", str(lib)], check=True)
         decode = ctypes.CDLL(str(lib)).gr_save_decode
-        decode.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]
+        decode.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,
+                           ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
         decode.restype = ctypes.c_int
         exercise(decode, tmp)
     print("Vita savedata decoder: synthetic cases passed")

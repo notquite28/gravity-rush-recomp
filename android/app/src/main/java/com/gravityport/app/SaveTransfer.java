@@ -5,6 +5,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -40,6 +42,7 @@ final class SaveTransfer {
     private static final Pattern SIDECAR = Pattern.compile("slotparam_\\d+\\.bin");
     private static final int SLOT_COUNT = 20; // game load list; data0020.bin is auxiliary
     private static final int SLOT_SIZE = 0x34c;
+    private static final int SLOT_TABLE_PREFIX = 0x400 * (SLOT_COUNT + 1);
     private static final int SAVE_HEADER_SIZE = 16;
     private static final long SLOT_MARKER = 0x4752534c4f543200L; // "GRSLOT2\0"
     private static final Pattern ICV = Pattern.compile("[0-9a-f]{1,8}\\.icv");
@@ -60,7 +63,7 @@ final class SaveTransfer {
     @FunctionalInterface
     interface RawDecoder {
         // Only authenticated plaintext files may be written to output.
-        void decode(File source, File output, BooleanSupplier cancelled) throws IOException;
+        void decode(File source, File output, int plaintextSlots, BooleanSupplier cancelled) throws IOException;
     }
 
     static final class Checkpoint {
@@ -87,14 +90,17 @@ final class SaveTransfer {
     static final class PreparedSave implements AutoCloseable {
         final List<Checkpoint> checkpoints;
         final boolean skippedUnreadable;
+        private final String rawFailure;
         private final File staging, auxiliary, filesDir;
 
-        private PreparedSave(File staging, File filesDir, File auxiliary, Scan scan) {
+        private PreparedSave(File staging, File filesDir, File auxiliary,
+                             List<Checkpoint> checkpoints, boolean skippedUnreadable, String rawFailure) {
             this.staging = staging;
             this.filesDir = filesDir;
             this.auxiliary = auxiliary;
-            checkpoints = Collections.unmodifiableList(scan.checkpoints);
-            skippedUnreadable = scan.failure != null;
+            this.checkpoints = Collections.unmodifiableList(checkpoints);
+            this.skippedUnreadable = skippedUnreadable;
+            this.rawFailure = rawFailure;
         }
 
         String install(int index, BooleanSupplier cancelled) throws IOException {
@@ -113,13 +119,14 @@ final class SaveTransfer {
             ByteBuffer.wrap(metadata).putInt(0, 0).putLong(0x31c, SLOT_MARKER);
             Files.write(new File(sys, "slot0.bin").toPath(), metadata);
             Files.move(checkpoint.payload.toPath(), new File(publish, "data0000.bin").toPath());
-            if (auxiliary.length() > 0) {
+            if (auxiliary != null && auxiliary.length() > 0) {
                 Files.move(auxiliary.toPath(), new File(publish, "data0020.bin").toPath());
             }
             checkCancelled(cancelled);
             String backup = publishSave(publish, filesDir);
             return "Use Continue to load:\n" + checkpoint.label
-                    + (skippedUnreadable ? "\n\nUnreadable checkpoints were skipped." : "")
+                    + (rawFailure != null ? "\n\nRaw Vita checkpoints could not be read: " + rawFailure
+                            : skippedUnreadable ? "\n\nUnreadable checkpoints were skipped." : "")
                     + (backup == null ? "" : "\n\nPrevious save kept in " + backup + ".");
         }
 
@@ -269,10 +276,20 @@ final class SaveTransfer {
         return new String(metadata, start, end - start, StandardCharsets.UTF_8).replaceAll("\\p{Cntrl}", " ").trim();
     }
 
-    private static byte[] readSlot(RandomAccessFile file, long offset, boolean portFile) throws IOException {
-        byte[] metadata = new byte[SLOT_SIZE];
-        file.seek(offset);
-        file.readFully(metadata);
+    private static ByteBuffer readSlotTable(InputStream in) throws IOException {
+        if (in == null) return null;
+        byte[] prefix = new byte[SLOT_TABLE_PREFIX];
+        int size = 0;
+        while (size < prefix.length) {
+            int n = in.read(prefix, size, prefix.length - size);
+            if (n == -1) break;
+            size += n;
+        }
+        ByteBuffer table = ByteBuffer.wrap(prefix, 0, size);
+        return size >= 0x400 && table.getInt(0) == 0x5344534c ? table : null; // "SDSL"
+    }
+
+    private static byte[] readSlot(byte[] metadata, boolean portFile) throws IOException {
         ByteBuffer fields = ByteBuffer.wrap(metadata);
         if ((metadata[4] == 0 && fields.getShort(0x30c) == 0)
                 || (portFile && fields.getLong(0x31c) == SLOT_MARKER && fields.getInt(0) != 0)) {
@@ -281,21 +298,31 @@ final class SaveTransfer {
         return metadata;
     }
 
-    private static byte[] slotMetadata(File dir, RandomAccessFile table, long tableSize, int id) throws IOException {
-        File file = new File(dir, "sce_sys/slot" + id + ".bin");
-        long offset = 0x400L + id * 0x400L;
-        if (!file.isFile()) {
-            if (tableSize >= offset + SLOT_SIZE) {
-                table.seek(0x200L + id);
-                return table.readUnsignedByte() == 0 ? null : readSlot(table, offset, false);
+    private static byte[] slotMetadata(Map<String, Entry> entries, ByteBuffer table, int id) throws IOException {
+        Entry entry = entries.get("sce_sys/slot" + id + ".bin");
+        int offset = 0x400 + id * 0x400;
+        if (entry == null) {
+            if (table != null && table.limit() >= offset + SLOT_SIZE) {
+                if (table.get(0x200 + id) == 0) return null;
+                byte[] metadata = new byte[SLOT_SIZE];
+                System.arraycopy(table.array(), offset, metadata, 0, SLOT_SIZE);
+                return readSlot(metadata, false);
             }
-            file = new File(dir, "slotparam_" + id + ".bin");
-            if (!file.isFile()) return null;
+            entry = entries.get("slotparam_" + id + ".bin");
+            if (entry == null) return null;
         }
-        try (RandomAccessFile params = new RandomAccessFile(file, "r")) {
-            if (params.length() != SLOT_SIZE) throw new IOException("invalid slot info");
-            return readSlot(params, 0, true);
+        byte[] metadata = new byte[SLOT_SIZE];
+        try (InputStream source = entry.open()) {
+            if (source == null) throw new IOException("invalid slot info");
+            DataInputStream params = new DataInputStream(source);
+            try {
+                params.readFully(metadata);
+            } catch (EOFException shortFile) {
+                throw new IOException("invalid slot info", shortFile);
+            }
+            if (params.read() != -1) throw new IOException("invalid slot info");
         }
+        return readSlot(metadata, true);
     }
 
     private static void validatePayload(File data) throws IOException {
@@ -312,31 +339,84 @@ final class SaveTransfer {
         }
     }
 
-    private static final class Scan {
-        final List<Checkpoint> checkpoints = new ArrayList<>();
-        String failure;
+    private static String payloadName(int id) {
+        return String.format(Locale.ROOT, "data%04d.bin", id);
     }
 
-    private static Scan scanCheckpoints(File dir, boolean authenticated) throws IOException {
-        Scan scan = new Scan();
+    private static final class Scan {
+        final Checkpoint[] checkpoints = new Checkpoint[SLOT_COUNT];
+        final String[] failures = new String[SLOT_COUNT];
+        int slots;
+
+        void validate(File payload, byte[] metadata, int id) throws IOException {
+            validatePayload(payload);
+            checkpoints[id] = new Checkpoint(id, payload, metadata);
+            failures[id] = null;
+            slots |= 1 << id;
+        }
+
+        void fail(int id, IOException invalid) {
+            failures[id] = "Slot " + id + ": " + invalid.getMessage() + ".";
+        }
+    }
+
+    private static void scanDecoded(File dir, byte[][] plaintextMetadata, Scan scan,
+                                    BooleanSupplier cancelled) throws IOException {
         File tableFile = new File(dir, "sce_sys/sdslot.dat");
-        try (RandomAccessFile table = tableFile.isFile() ? new RandomAccessFile(tableFile, "r") : null) {
-            long tableSize = table != null && table.length() >= 0x400 && table.readInt() == 0x5344534c
-                    ? table.length() : 0; // "SDSL"
+        try (InputStream in = tableFile.isFile() ? new FileInputStream(tableFile) : null) {
+            ByteBuffer table = readSlotTable(in);
             for (int id = 0; id < SLOT_COUNT; id++) {
-                File payload = new File(dir, String.format(Locale.ROOT, "data%04d.bin", id));
+                checkCancelled(cancelled);
+                if (scan.checkpoints[id] != null) continue;
+                File payload = new File(dir, payloadName(id));
                 try {
-                    byte[] metadata = slotMetadata(dir, table, tableSize, id);
-                    if (metadata == null && !(authenticated && payload.isFile())) continue;
-                    validatePayload(payload);
-                    scan.checkpoints.add(new Checkpoint(id, payload, metadata));
+                    byte[] metadata = table == null ? plaintextMetadata[id]
+                            : slotMetadata(Collections.emptyMap(), table, id);
+                    if (metadata != null || payload.isFile()) scan.validate(payload, metadata, id);
                 } catch (IOException invalid) {
-                    if (scan.failure == null) scan.failure = "Slot " + id + ": " + invalid.getMessage() + ".";
+                    scan.fail(id, invalid);
                 }
             }
         }
-        scan.checkpoints.sort(Comparator.comparing(c -> c.recovered));
-        return scan;
+    }
+
+    private static Map<String, Entry> rawFiles(Map<String, Entry> entries) {
+        if (!entries.containsKey(SEALED_KEY) || !entries.containsKey(FILES_DB)
+                || entries.keySet().stream().noneMatch(name -> name.startsWith(ICV_DIR))) return null;
+        Map<String, Entry> raw = new HashMap<>(entries);
+        raw.keySet().removeIf(name -> SIDECAR.matcher(name).matches()
+                || (name.startsWith("sce_sys/") && name.endsWith(".bin")));
+        return raw;
+    }
+
+    private static byte[][] readPlaintextMetadata(Map<String, Entry> entries, InputStream in, Scan scan,
+                                                   BooleanSupplier cancelled) throws IOException {
+        ByteBuffer table = readSlotTable(in);
+        byte[][] metadata = new byte[SLOT_COUNT][];
+        for (int id = 0; id < SLOT_COUNT; id++) {
+            checkCancelled(cancelled);
+            try {
+                metadata[id] = slotMetadata(entries, table, id);
+            } catch (IOException invalid) {
+                scan.fail(id, invalid);
+            }
+        }
+        return metadata;
+    }
+
+    private static void stagePlaintext(Map<String, Entry> entries, byte[][] metadata, File input,
+                                       BooleanSupplier cancelled) throws IOException {
+        Map<String, Entry> payloads = new HashMap<>();
+        for (int id = 0; id < SLOT_COUNT; id++) {
+            if (metadata[id] == null) continue;
+            String name = payloadName(id);
+            Entry payload = entries.get(name);
+            if (payload != null) payloads.put(name, payload);
+        }
+        if (payloads.isEmpty()) return;
+        Entry auxiliary = entries.get("data0020.bin");
+        if (auxiliary != null) payloads.put("data0020.bin", auxiliary);
+        stageFiles(payloads, input, cancelled);
     }
 
     static PreparedSave prepareImport(List<Entry> all, File filesDir, RawDecoder decoder,
@@ -346,24 +426,57 @@ final class SaveTransfer {
         boolean ready = false;
         try {
             File input = new File(stage, "input");
-            stageFiles(entries, input, cancelled);
-            Scan scan = scanCheckpoints(input, false);
-            if (scan.checkpoints.isEmpty() && entries.containsKey(SEALED_KEY) && entries.containsKey(FILES_DB)
-                    && entries.keySet().stream().anyMatch(name -> name.startsWith(ICV_DIR))) {
+            Map<String, Entry> raw = rawFiles(entries);
+            String tableName = "sce_sys/sdslot.dat";
+            Entry tableEntry = entries.get(tableName);
+            Scan scan = new Scan();
+            byte[][] metadata;
+            checkCancelled(cancelled);
+            if (raw != null) stageFiles(raw, input, cancelled);
+            File tableFile = new File(input, tableName);
+            try (InputStream in = tableEntry == null ? null
+                    : raw == null ? tableEntry.open() : new FileInputStream(tableFile)) {
+                metadata = readPlaintextMetadata(entries, in, scan, cancelled);
+            }
+            if (raw == null) stagePlaintext(entries, metadata, input, cancelled);
+            for (int id = 0; id < SLOT_COUNT; id++) {
+                checkCancelled(cancelled);
+                if (metadata[id] == null) continue;
+                try {
+                    scan.validate(new File(input, payloadName(id)), metadata[id], id);
+                } catch (IOException invalid) {
+                    scan.fail(id, invalid);
+                }
+            }
+            File auxiliary = raw == null ? new File(input, "data0020.bin") : null;
+            String rawFailure = null;
+            if (raw != null) {
                 checkCancelled(cancelled);
                 File decrypted = new File(stage, "decrypted");
                 Files.createDirectory(decrypted.toPath());
-                decoder.decode(input, decrypted, cancelled);
-                deleteRec(input);
-                input = decrypted;
-                scan = scanCheckpoints(input, true);
+                try {
+                    decoder.decode(input, decrypted, scan.slots, cancelled);
+                    scanDecoded(decrypted, metadata, scan, cancelled);
+                    auxiliary = new File(decrypted, "data0020.bin");
+                } catch (IOException invalid) {
+                    if (scan.slots == 0) throw invalid;
+                    rawFailure = invalid.getMessage() == null ? "Unknown decoding error." : invalid.getMessage();
+                }
             }
             checkCancelled(cancelled);
-            if (scan.checkpoints.isEmpty()) {
-                throw new IOException(scan.failure == null ? "No readable Gravity Rush save slot found. " + UNREADABLE
-                        : scan.failure + " " + UNREADABLE);
+            String failure = null;
+            List<Checkpoint> checkpoints = new ArrayList<>();
+            for (int id = 0; id < SLOT_COUNT; id++) {
+                if (scan.checkpoints[id] != null) checkpoints.add(scan.checkpoints[id]);
+                if (failure == null) failure = scan.failures[id];
             }
-            PreparedSave result = new PreparedSave(stage, filesDir, new File(input, "data0020.bin"), scan);
+            if (checkpoints.isEmpty()) {
+                throw new IOException((failure == null ? "No readable Gravity Rush save slot found." : failure)
+                        + " " + UNREADABLE);
+            }
+            checkpoints.sort(Comparator.comparing(c -> c.recovered));
+            PreparedSave result = new PreparedSave(stage, filesDir, auxiliary, checkpoints,
+                    failure != null || rawFailure != null, rawFailure);
             ready = true;
             return result;
         } finally {
