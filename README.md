@@ -41,7 +41,7 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 [The original port](https://github.com/h5nlol/GRportStaticRecomp) already provided the static recompiler, Vulkan renderer, shader translator, Android PKG importer, Windows host, and experimental 60/120 fps patches. This fork adds:
 
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
-- **Guided setup and build transfer.** First-time setup walks through Import, Graphics, Controls, and Ready. Export a compatible compiled build ZIP to another Android device to avoid recompiling there; game data and saves move separately.
+- **Guided setup and build transfer.** Import the game, prepare a build if needed, then play. Move a compatible compiled ZIP to another Android device to skip compilation there.
 - **In-game settings cog.** A single top-right button opens Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. No held Back gesture is needed.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
 - **Performance monitoring.** Choose Off, Minimal, Medium, or Full in the launcher or in-game cog. Minimal shows FPS; Full includes CPU, memory, temperatures, GPU timings, and the active Vulkan driver. All visible modes record the same diagnostic CSV.
@@ -68,30 +68,31 @@ Use your own legally obtained copy of *Gravity Rush*, PCSA00011 version 01.01. T
 
 The only APK intended for [GitHub Releases](https://github.com/notquite28/gravity-rush-recomp/releases) is `gravity-rush-bootstrap-arm64.apk`. It includes both 30 and 60 fps modes, but no game files, Vita keys, or prebuilt game output. The standard build is for private development and is never a release download.
 
-To import a PKG without a `.grkeys` file, select the package and matching license, then tap **Download Vita3K sources and import**. The app caches the keys privately after a successful import. Future imports can use cached keys, a local bundle, or a decrypted ZIP offline. See the [import guide](BUILD.md#import-a-pkg-and-license) for requirements. Release drafts are not public downloads.
-
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
 ## Quick start
 
-You need your own copy of *Gravity Rush*, PCSA00011 version 01.01. Both
-options below use the same [Android bootstrap APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.9).
-Install `gravity-rush-bootstrap-arm64.apk` on the phone. If you're updating,
-install it over the existing app. Don't uninstall or clear its data.
+Install [bootstrap 0.3.9](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.9)
+on your phone. Use `gravity-rush-bootstrap-arm64.apk` and your own copy of
+*Gravity Rush*, PCSA00011 version 01.01. Install updates over the existing
+app. Don't uninstall or clear its data.
+
+The steps below use the launcher in the current source. On the linked 0.3.9
+release, finish its setup guide first. Then press **Play** to build on the phone,
+or import a compiled ZIP under **Saves & data** before pressing **Play**.
 
 ### Phone only: build on the device
 
 1. Copy your decrypted dump ZIP to the phone, or copy your `.pkg` and matching
    `work.bin`. Open the app and choose **Decrypted game ZIP** or **PKG + license**.
 2. Select your files. For a PKG without cached keys or a local key bundle, tap
-   **Download Vita3K support and import**.
-3. On **Prepare game**, tap **Build on this device**. The build runs offline
-   and can take several minutes. On **Ready to play**, you can import a save,
-   choose a GPU driver on supported devices, or go straight to **Play**.
-   Switching between 30 and 60 fps reuses the same build.
-
-These labels describe the current source. In the linked 0.3.9 release,
-finish the old setup guide, then tap **Play** to build on the device.
+   **Download Vita3K support and import** (**Download Vita3K sources and import**
+   on 0.3.9). See the [PKG import guide](BUILD.md#import-a-pkg-and-license) for offline options.
+3. Tap **Build on this device** on **Prepare game**. The build runs offline
+   and can take several minutes. If you already have a compatible build,
+   setup skips this step.
+4. On **Ready to play**, press **Play**. Importing a save or choosing a GPU
+   driver is optional. Switching between 30 and 60 fps reuses the same build.
 
 ### PC and phone: build on PC, then import
 
@@ -122,11 +123,9 @@ builder does not run directly in PowerShell. WSL 2 has not been tested end to en
 3. Copy `decrypted-dump.zip` and `compiled-build.zip` from the output folder to
    the phone. Import `decrypted-dump.zip` through **Decrypted game ZIP** (**I have
    a decrypted ZIP** in 0.3.9). Skip this ZIP if the game data is already installed.
-4. On **Prepare game**, choose **Import compiled build ZIP** and select
-   `compiled-build.zip`. On 0.3.9, finish the old setup guide first, then use
-   **Saves & data → Import compiled build ZIP** before pressing **Play**. If
-   setup is already complete on either version, use the same **Saves & data**
-   path. A compatible ZIP skips compilation on the phone. Keep both ZIPs private.
+4. Choose **Import compiled build ZIP** on **Prepare game** or under
+   **Saves & data**, then select `compiled-build.zip`. A compatible ZIP
+   skips compilation on the phone. Keep both ZIPs private.
 
 If you want to try running the game itself on Windows, use the separate
 [experimental desktop build instructions](BUILD.md#manual-generation-and-windows).
@@ -140,8 +139,10 @@ download the latest APK manually and install it in place. See [Update in place](
 
 The launcher has **Graphics**, **Controls**, **Saves & data**, and **App & help** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
-under App & help reopens setup without resetting your choices. Start with 30 fps and
-the System driver. Lower internal resolution if performance is poor.
+under **App & help** reopens setup without resetting your choices. Start at
+30 fps and lower internal resolution if performance is poor. On devices that
+support custom GPU drivers, expand **Advanced display options** in **Graphics**
+to change drivers. Keep **System driver** unless you need a custom driver.
 
 Tap the **settings cog in the top-right corner**. Recenter and Share log
 are inside that menu rather than separate floating buttons. The cog stays
@@ -150,12 +151,8 @@ Back button remains an alternative, but a held Android Back gesture is not
 required. Returning to Launcher settings or quitting loses progress
 since the last save.
 
-To move devices, use **Saves & data → Export compiled build ZIP** on the source,
-then **Import compiled build ZIP** on the destination with the same compatible
-bootstrap release. Import the game data separately. Compiled ZIPs contain
-game-derived native code, not saves. Keep them
-private and import only trusted exports. See [BUILD.md](BUILD.md) for import,
-transfer, driver, and performance instructions.
+Moving to another phone? See [how to transfer a compiled build](BUILD.md#move-a-compiled-build-to-another-android-device).
+Transfer game data and saves separately.
 
 ### Import saves on Android
 

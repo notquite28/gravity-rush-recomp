@@ -517,16 +517,16 @@ public class LauncherActivity extends Activity {
     private LinearLayout disclosureBody(LinearLayout container, Button toggle, boolean expanded) {
         LinearLayout content = column();
         container.addView(content);
-        CharSequence title = toggle.getText();
-        toggle.setContentDescription(title);
-        setExpanded(toggle, content, title, expanded);
-        toggle.setOnClickListener(v -> setExpanded(toggle, content, title, content.getVisibility() != View.VISIBLE));
+        toggle.setCompoundDrawableTintList(ColorStateList.valueOf(Color.WHITE));
+        setExpanded(toggle, content, expanded);
+        toggle.setOnClickListener(v -> setExpanded(toggle, content, content.getVisibility() != View.VISIBLE));
         return content;
     }
 
-    private static void setExpanded(Button toggle, LinearLayout content, CharSequence title, boolean expanded) {
+    private static void setExpanded(Button toggle, LinearLayout content, boolean expanded) {
         content.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        toggle.setText(title + (expanded ? "  ▴" : "  ▾"));
+        toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                0, 0, expanded ? android.R.drawable.arrow_up_float : android.R.drawable.arrow_down_float, 0);
         androidx.core.view.ViewCompat.setStateDescription(toggle, expanded ? "Expanded" : "Collapsed");
     }
 

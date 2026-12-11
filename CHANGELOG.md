@@ -2,9 +2,21 @@
 
 ## Unreleased
 
-- Setup now goes straight from game import to preparation. Build offline on the device or import a compatible compiled ZIP. When the game is ready, you can play, import a save, or change the GPU driver. Graphics and controls stay in Launcher settings.
+- An installed, compatible build takes you straight to **Ready to play**.
+  Otherwise, build offline or import a compiled ZIP on **Prepare game**.
+  A rejected ZIP does not start a build.
+- Import a save or choose a GPU driver on **Ready to play**, or skip both and
+  press **Play**. You can also import a save later under **Saves & data**.
+- Expandable settings show an arrow. The first-run GPU driver button keeps
+  the selected driver name visible. In settings, look under
+  **Graphics → Advanced display options** for drivers and
+  **App & help → Diagnostics** for performance options.
+- Removing installed game files blocks **Play**, even if Android recreates
+  the launcher during removal. Saves and the bootstrap build cache stay put.
 - Import [saves from retail Vita, Vita3K, Vita3K+, or the Android port](BUILD.md#import-and-export-saves). Raw retail backups can include both readable and encrypted checkpoints. The importer lists recovered slots that pass the Vita integrity check, even if their original slot information is missing.
 - Choose which checkpoint **Continue** should load. Android backs up the previous save, rejects ZIPs containing more than one save, and ignores deleted-slot payloads when importing a plaintext backup.
+
+See the [Retroid setup checks](PROGRESS.md#guided-startup-checks-on-retroid-pocket-6).
 
 ## [PC builder 0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1) - 2026-12-06
 

@@ -13,6 +13,24 @@ downloadable Windows executable. To try it, follow the
 The Linux PC builder, including the WSL 2 route, produces Android import ZIPs
 only and is not the desktop host.
 
+## Guided startup checks on Retroid Pocket 6
+
+2026-12-11. Fresh debug bootstrap launcher installed alongside 0.3.9 as a
+separate QA app. It used the bootstrap's existing native libraries and a
+matching compiled ZIP from Downloads. The regular install was not updated
+or cleared. No on-device game compilation ran.
+
+| Check | Device result |
+| --- | --- |
+| Compiled ZIP rejection | A save ZIP was rejected as a compiled build. The launcher stayed on **Prepare game** and did not start a build. |
+| Compatible cache | The compiled ZIP opened **Ready to play**. After removing and reimporting the game data, the retained cache skipped **Prepare game**. |
+| Save import and launch | **Ready to play → Import a save** imported a ZIP before first launch. **Continue** loaded the checkpoint into gameplay at 30 fps on the Qualcomm system driver. **Saves & data** also showed the import button. |
+| Removal lifecycle | An on-device test attempted Play during removal and recreated the launcher while deletion was still active. The new screen showed progress, then returned to **Game files**. Hashes of the saved files and compiled cache were unchanged. |
+| Settings | **Advanced display options** exposed the GPU driver settings. After fixing the first-run row, the device showed the selected driver name and the correct arrow on opening, expanding, collapsing, and reselecting **System driver**. |
+
+This run did not exercise a release-signed update, a cold game build, 60 fps,
+or gameplay on a custom driver.
+
 ## Bootstrap 0.3.9
 
 Android version code 12. The game build shares function discovery between
@@ -105,7 +123,10 @@ does not isolate either change's contribution.
 - **Timing.** At 60 fps the opening demo was still advancing 2,500 ticks per update even though the master clock used 1,250. The stage-2 patch matches the demo's step to the master step without changing authored frame times. The separate airborne damping patch preserves the original wall-time retention rate. Both patch manifests verify 227 entries with no rejects. The 120 fps adjustments have not been replayed.
 - **Rendering.** A transparency pass uses a 360×204 Vita viewport and writes a four-sample, 2×2 grid into a 720×408 target. The single-sample Vulkan backend now maps that logical viewport across the full attachment for that layout. Ordinary half-resolution passes stay separate.
 - **On-device compilation.** The launcher runs the bundled tools from its installed native library directory. It compiles common functions once and includes both versions of changed functions. The game library and shaders are cached separately by build inputs, not by APK update time or frame rate. Play selects the function versions and boot data patches before starting the guest. No separate Termux installation or phone download is required.
-- **Launcher and menu.** First-time setup follows Import, Graphics, Controls, and Ready. Settings are grouped into Graphics, Controls, Saves & data, and App, with Play always visible. The in-game top-right cog replaces separate Recenter and Share log shortcuts and opens the existing menu without relying on a held Back gesture. The cog cannot be hidden by the old shortcut-visibility preference.
+- **Launcher and menu.** Setup imports game files, prepares a build if
+  needed, and opens Ready to play. Graphics and controls are in Launcher
+  settings. The in-game cog opens the menu without a held Back gesture and
+  is unaffected by the old shortcut-visibility preference.
 
 ## Before any public binary release
 

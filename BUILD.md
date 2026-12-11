@@ -74,11 +74,10 @@ This debug build uses your local debug certificate. If you already installed an 
 
 ### Update in place
 
-In builds with the in-app updater, the launcher checks public GitHub releases
-in the background. Use **App → Check for updates** to check again, or
-**Update to …** when a newer release is already known. Drafts and
-prereleases are ignored. The launcher offers the highest newer release with
-the bootstrap APK and its SHA-256 digest.
+The launcher checks public GitHub releases in the background. To check
+manually, use **App & help → Check for updates** (**App → Check for updates**
+on 0.3.9). If an update is available, use **Update to …**. The launcher
+ignores drafts and prereleases.
 
 Choose **Download**, then **Install update**. The app checks the download size
 and SHA-256, package name, version, and signing certificate before handing it to
@@ -123,7 +122,24 @@ Copy the resulting `.grkeys` file to your phone, tap **Choose Vita key bundle** 
 
 The staging script downloads or reuses checksum-pinned packages listed in `android/tools/bootstrap-termux.lock`. The optional Vita3K support download needs a connection on the phone. ZIP import, PKG import with cached keys or a local bundle, and the game build work offline. Do not combine `bootstrapTools` with `prebuilt`, `genDir`, `build60=true`, or a non-ARM64 ABI. The bootstrap does not share saves with the standard app.
 
-On **Prepare game**, choose **Build on this device** to build the shared 30/60 fps game library and translate shaders. Keep the launcher open until **Ready to play** appears. Switching frame rates uses the same output. APK updates reuse each compatible part separately: a shader update can translate shaders without recompiling the game, and a guest code or timing update can rebuild the library without translating unchanged shaders. Output and `last-build.log` live under app-private `files/game-build/`. The phone does not need Termux.
+After you import the game, the bootstrap opens **Ready to play** if a
+compatible build is already installed. Otherwise, **Prepare game** offers two
+choices:
+
+- **Build on this device** builds the shared 30/60 fps library and translates
+  shaders offline. Keep the launcher open until **Ready to play** appears.
+  You don't need Termux.
+- **Import compiled build ZIP** skips compilation if the ZIP matches this
+  build. If the app rejects the ZIP, it returns to **Prepare game** without
+  starting a build.
+
+On **Ready to play**, launch the game or optionally import a save or choose a
+GPU driver. The standard APK skips **Prepare game**. **App & help → Run setup
+guide** reopens setup without resetting your settings.
+
+Switching frame rates reuses the same build. On an update, the app can reuse the
+game library and shader cache separately. The output and `last-build.log`
+live under app-private `files/game-build/`.
 
 The 0.3.9 build reuses function discovery for both rates and compiles two C
 files at a time. The first **Play** after updating from 0.3.8 automatically
@@ -131,9 +147,10 @@ rebuilds the guest library once. If your shader cache is compatible, the
 launcher shows **Updating the game library; reusing shaders**. To skip that
 rebuild, import a compiled ZIP made with the 0.3.9 APK before pressing **Play**.
 
-First-time bootstrap setup goes through **Game files → Prepare game → Ready**. If the app finds a compatible cache, it goes straight to Ready after import. Importing a save or changing the GPU driver is optional before Play. The standard APK skips **Prepare game**. Existing installations keep their saved settings and open the launcher. **Run setup guide** under **App & help** starts it again without changing your choices.
-
-The launcher groups settings into **Graphics**, **Controls**, **Saves & data**, and **App & help**. **Play** stays visible while you browse. Settings save automatically and apply on the next Play. Start with 30 fps for original timing; lower internal resolution if the game is slow. Driver options are under **Graphics → Advanced display options** on supported devices. Performance logging is under **App & help → Diagnostics**.
+Settings apply on the next **Play**. Start with 30 fps for original timing.
+If the game runs slowly, lower the internal resolution. On supported devices,
+find the GPU driver under **Graphics → Advanced display options**. For
+performance logging, open **App & help → Diagnostics**.
 
 Bootstrap 0.3.8 restores both measured in-engine opening camera intervals at
 60 fps without changing movie playback speed. The first **Play** after updating
@@ -144,9 +161,20 @@ and its limits](meta/fps60_status.md).
 
 Updating from the Vita3K-source download build? Install over the old APK without clearing data. When **Reuse the previous game build?** appears, choose **Reuse** only if the existing game was built by that version. The old cache does not record its build inputs. If there is no compatible, complete candidate, only missing or changed parts are built. If the native loader rejects a prepared game library, the next **Play** rebuilds that library and keeps compatible shaders and saves.
 
+To remove the installed copy, use **Saves & data → Remove installed game
+files**. The launcher blocks **Play** until removal finishes. The bootstrap
+keeps your saves and compiled build cache.
+
 ### Move a compiled build to another Android device
 
-On the source device, open **Saves & data → Export compiled build ZIP**. Install the same bootstrap release on the destination, import your game data, then choose **Import compiled build ZIP** on **Prepare game**, or under **Saves & data** if setup is already complete. A compatible export skips guest compilation and shader translation. The app checks the build identities and file checksums before installing it; a different build recipe needs a fresh build.
+1. On the source device, choose **Saves & data → Export compiled build ZIP**.
+2. On the destination, install the same bootstrap release and import your game
+   data.
+3. Choose **Import compiled build ZIP** on **Prepare game**. If setup is already
+   complete, use **Saves & data → Import compiled build ZIP** instead.
+
+The app checks the build identities and file checksums before installing the
+ZIP. A build made with a different recipe needs to be rebuilt.
 
 The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. [Transfer saves separately](#import-and-export-saves).
 
