@@ -159,7 +159,9 @@ transfer, driver, and performance instructions.
 
 ### Import saves on Android
 
-Open **Saves & data → Import save** and choose **Folder** or **Zip file**.
+Before your first launch, choose **Ready to play → Import a save**. After
+setup, open **Saves & data → Import a save** in Launcher settings. Choose
+**Folder** or **Zip file**.
 The [save transfer guide](BUILD.md#import-and-export-saves) shows what to copy
 from a retail Vita, Vita3K or Vita3K+, and another installation of the port.
 Choose a checkpoint when prompted, then use **Continue** in game. The app backs

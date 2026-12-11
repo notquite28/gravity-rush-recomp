@@ -152,9 +152,9 @@ The ZIP contains native code derived from your game. Only import your own export
 
 ### Import and export saves
 
-These steps transfer progress, not the game itself. Finish Android setup
-first so the **Saves & data** tab is available. Raw retail Vita import and
-checkpoint selection require a build with the save updates listed under
+These steps transfer progress, not the game itself. You can import a save
+before your first launch or later from Launcher settings. Raw retail Vita
+import and checkpoint selection require a build with the save updates listed under
 [Unreleased](CHANGELOG.md#unreleased).
 
 | Save source | What to copy to the Android device |
@@ -166,7 +166,9 @@ checkpoint selection require a build with the save updates listed under
 
 1. Put the folder or ZIP somewhere Android's picker can read, such as Downloads.
    Use one save folder per import. Do not pick a game dump or a compiled build ZIP.
-2. In the launcher, choose **Saves & data → Import save → Folder** or **Zip file**.
+2. In first-run setup, choose **Ready to play → Import a save**. After setup,
+   open **Saves & data → Import a save** in Launcher settings. Choose **Folder**
+   or **Zip file**.
    The first raw Vita import needs internet access to fetch support files.
    The app checks and decrypts the save on the device without uploading it.
 3. Choose the checkpoint you want if a list appears. A mixed backup can show

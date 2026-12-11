@@ -85,6 +85,7 @@ public class LauncherActivity extends Activity {
             new java.util.concurrent.atomic.AtomicBoolean();
     // Operations and their results are main-thread state. Workers only read cancellation.
     private static GameImportOperation activeGameImport;
+    private static GameRemovalOperation activeGameRemoval;
     private static GameBuildOperation activeGameBuild;
     private static DriverInstallOperation activeDriverInstall;
     private Object renderedWork;
@@ -105,6 +106,10 @@ public class LauncherActivity extends Activity {
     }
 
     private record WorkResult(boolean success, String error) {}
+
+    private static final class GameRemovalOperation {
+        WorkResult result;
+    }
 
     private enum ImportKind { PACKAGE, DECRYPTED_ZIP }
 
@@ -333,7 +338,7 @@ public class LauncherActivity extends Activity {
 
     private void onUpdateClick() {
         if (updateBlocked()) {
-            showMessage("App is busy", "Finish the current import, transfer, or build before updating.");
+            showMessage("App is busy", "Wait for the current operation to finish before updating.");
         } else if (preparedUpdate != null) {
             installUpdate();
         } else if (availableUpdate != null) {
@@ -512,13 +517,16 @@ public class LauncherActivity extends Activity {
     private LinearLayout disclosureBody(LinearLayout container, Button toggle, boolean expanded) {
         LinearLayout content = column();
         container.addView(content);
-        setExpanded(toggle, content, expanded);
-        toggle.setOnClickListener(v -> setExpanded(toggle, content, content.getVisibility() != View.VISIBLE));
+        CharSequence title = toggle.getText();
+        toggle.setContentDescription(title);
+        setExpanded(toggle, content, title, expanded);
+        toggle.setOnClickListener(v -> setExpanded(toggle, content, title, content.getVisibility() != View.VISIBLE));
         return content;
     }
 
-    private static void setExpanded(Button toggle, LinearLayout content, boolean expanded) {
+    private static void setExpanded(Button toggle, LinearLayout content, CharSequence title, boolean expanded) {
         content.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        toggle.setText(title + (expanded ? "  ▴" : "  ▾"));
         androidx.core.view.ViewCompat.setStateDescription(toggle, expanded ? "Expanded" : "Collapsed");
     }
 
@@ -842,18 +850,7 @@ public class LauncherActivity extends Activity {
                 .setMessage(BuildConfig.GR_BOOTSTRAP
                         ? "Removes the imported dump. Your saves and compiled game cache stay."
                         : "Removes the imported game files. Your save data stays. You will need the .pkg and license again to play.")
-                .setPositiveButton("Delete", (d, w) -> new Thread(() -> {
-                    try {
-                        if (BuildConfig.GR_BOOTSTRAP) {
-                            DecryptedDump.remove(new File(filesDir, DecryptedDump.DIRECTORY).toPath());
-                        } else {
-                            GameImporter.deleteGame(filesDir);
-                        }
-                        runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) buildImportUi(); });
-                    } catch (IOException e) {
-                        runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) showMessage("Could not delete game data", e.getMessage()); });
-                    }
-                }).start())
+                .setPositiveButton("Delete", (d, w) -> removeGameFiles())
                 .setNegativeButton("Cancel", null).show();
         });
         col.addView(del);
@@ -893,6 +890,46 @@ public class LauncherActivity extends Activity {
         refreshBuildTransferButtons();
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
+    }
+
+    private void removeGameFiles() {
+        if (isFinishing() || isLauncherBusy()) return;
+        GameRemovalOperation op = new GameRemovalOperation();
+        activeGameRemoval = op;
+        showGameRemovalUi(op);
+        String root = filesDir;
+        new Thread(() -> {
+            String error = null;
+            try {
+                if (BuildConfig.GR_BOOTSTRAP) {
+                    DecryptedDump.remove(new File(root, DecryptedDump.DIRECTORY).toPath());
+                } else {
+                    GameImporter.deleteGame(root);
+                }
+            } catch (IOException | java.io.UncheckedIOException | SecurityException e) {
+                error = errorMessage(e);
+            }
+            WorkResult result = new WorkResult(error == null, error);
+            UPDATE_MAIN.post(() -> {
+                op.result = result;
+                notifyPendingWork();
+            });
+        }, "gr-game-removal").start();
+    }
+
+    private void showGameRemovalUi(GameRemovalOperation op) {
+        buildProgressUi(op, "Removing game files…", null, false);
+        progressBar.setIndeterminate(true);
+    }
+
+    private void finishGameRemoval(GameRemovalOperation op) {
+        activeGameRemoval = null;
+        if (op.result.success()) {
+            buildImportUi();
+        } else {
+            afterGameImport();
+            showMessage("Could not delete game data", op.result.error());
+        }
     }
 
     private void showSaveImportOptions() {
@@ -1491,8 +1528,9 @@ public class LauncherActivity extends Activity {
     }
 
     private boolean isLauncherBusy() {
-        return activeGameImport != null || activeGameBuild != null || activeBuildTransfer != null
-                || activeDriverInstall != null || activeSaveTransfer != null || BUILD_CACHE_BUSY.get();
+        return activeGameImport != null || activeGameRemoval != null || activeGameBuild != null
+                || activeBuildTransfer != null || activeDriverInstall != null || activeSaveTransfer != null
+                || BUILD_CACHE_BUSY.get();
     }
 
     private void resetContentViews() {
@@ -1852,19 +1890,21 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(20);
         col.addView(progressBar, lp);
-        progressText = label(cancelled ? "Cancelling..." : "Preparing...", 14, 0xFFA0AEC0);
-        progressText.setPadding(0, dp(12), 0, dp(12));
-        col.addView(progressText);
-        Button cancel = new Button(this);
-        cancel.setText("Cancel");
-        cancel.setAllCaps(false);
-        cancel.setEnabled(!cancelled);
-        cancel.setOnClickListener(v -> {
-            stop.run();
-            cancel.setEnabled(false);
-            progressText.setText("Cancelling...");
-        });
-        col.addView(cancel);
+        if (stop != null) {
+            progressText = label(cancelled ? "Cancelling..." : "Preparing...", 14, 0xFFA0AEC0);
+            progressText.setPadding(0, dp(12), 0, dp(12));
+            col.addView(progressText);
+            Button cancel = new Button(this);
+            cancel.setText("Cancel");
+            cancel.setAllCaps(false);
+            cancel.setEnabled(!cancelled);
+            cancel.setOnClickListener(v -> {
+                stop.run();
+                cancel.setEnabled(false);
+                progressText.setText("Cancelling...");
+            });
+            col.addView(cancel);
+        }
         setContentView(col);
     }
 
@@ -1884,6 +1924,10 @@ public class LauncherActivity extends Activity {
         }
         if (activeDriverInstall != null) {
             Toast.makeText(this, "Wait for the GPU driver installation to finish.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (activeGameRemoval != null) {
+            Toast.makeText(this, "Wait for game file removal to finish.", Toast.LENGTH_SHORT).show();
             return;
         }
         if (BuildConfig.GR_BOOTSTRAP && !hasGameData() && zrifField != null) {
@@ -2090,6 +2134,8 @@ public class LauncherActivity extends Activity {
         if (activeGameImport != null) {
             if (renderedWork != activeGameImport) showGameImportUi(activeGameImport);
             else if (!activeGameImport.cancelled) updateGameImportProgress(activeGameImport);
+        } else if (activeGameRemoval != null) {
+            if (renderedWork != activeGameRemoval) showGameRemovalUi(activeGameRemoval);
         } else if (activeGameBuild != null) {
             if (renderedWork != activeGameBuild) showGameBuildUi(activeGameBuild);
             else if (!activeGameBuild.build.isCancelled()) showGameBuildProgress(activeGameBuild.progress);
@@ -2113,6 +2159,8 @@ public class LauncherActivity extends Activity {
     private void refreshPendingWork() {
         if (activeGameImport != null && activeGameImport.result != null) {
             finishGameImport(activeGameImport);
+        } else if (activeGameRemoval != null && activeGameRemoval.result != null) {
+            finishGameRemoval(activeGameRemoval);
         } else if (activeGameBuild != null && activeGameBuild.result != null) {
             finishGameBuild(activeGameBuild);
         } else if (activeBuildTransfer != null && activeBuildTransfer.result != null) {
