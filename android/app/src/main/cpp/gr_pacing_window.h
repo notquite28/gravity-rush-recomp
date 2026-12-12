@@ -6,6 +6,7 @@
 // Single producer and consumer, both under the Android pacing lock.
 struct GrPacingWindow {
     static constexpr unsigned CAPACITY = 1024; // Matches FramePacing.SAMPLE_CAPACITY.
+    static constexpr int OVERFLOW = -2; // Distinct from a stale capture token (-1).
 
     void reset() {
         next = count = 0;
@@ -23,7 +24,7 @@ struct GrPacingWindow {
         last_us = now_us;
     }
 
-    // Return -1 rather than report a biased 1% low for a truncated window.
+    // Report overflow rather than a biased 1% low for a truncated window.
     // Legacy callers can still request the most recent tail as before.
     template<class Interval>
     int drain(Interval *out, unsigned capacity, bool reject_partial) {
@@ -31,7 +32,7 @@ struct GrPacingWindow {
         const bool partial = overflow || n != count;
         overflow = false;
         count = 0;
-        if (reject_partial && partial) return -1;
+        if (reject_partial && partial) return OVERFLOW;
         const unsigned first = (next + CAPACITY - n) % CAPACITY;
         const unsigned head = std::min(n, CAPACITY - first);
         std::copy_n(intervals + first, head, out);

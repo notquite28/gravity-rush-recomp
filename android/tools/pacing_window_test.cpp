@@ -21,7 +21,7 @@ int main() {
     for (unsigned i = 1; i <= GrPacingWindow::CAPACITY; ++i) assert(sample[i - 1] == i);
 
     for (unsigned i = 1; i <= GrPacingWindow::CAPACITY + 1; ++i) window.note(now += i);
-    assert(window.drain(sample, GrPacingWindow::CAPACITY, true) == -1);
+    assert(window.drain(sample, GrPacingWindow::CAPACITY, true) == GrPacingWindow::OVERFLOW);
     window.note(now += 40);
     assert(window.drain(sample, GrPacingWindow::CAPACITY, true) == 1 && sample[0] == 40);
 

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Gravity Rush</string>
+    <string name="app_name_mali_preview">Gravity Rush Mali Preview</string>
+    <string name="app_name_mali_dev">Gravity Rush Mali Dev</string>
     <string name="share_log">Share Log</string>
     <string name="recenter_gyro">Recenter</string>
     <string name="open_game_menu">Open game menu</string>
@@ -41,6 +43,7 @@
     <string name="performance_thermal_emergency">Emergency</string>
     <string name="performance_thermal_shutdown">Shutdown</string>
     <string name="performance_csv_unavailable">No performance CSV yet. Choose Medium or Full to record samples.</string>
+    <string name="performance_csv_capture_off">No performance CSV yet. Enable Performance capture in the launcher, then restart the game.</string>
     <string name="performance_csv_share_failed">Unable to share performance CSV</string>
     <string name="menu_settings">Launcher settings</string>
     <string name="menu_settings_confirm">The game has to restart to change settings. Progress since the last save is lost. Continue?</string>

@@ -295,6 +295,7 @@ bool     g_vk_l2 = false, g_vk_r2 = false; /* virtual L2 / R2 (PS4-remaster trig
 float    g_vstick[4] = {0, 0, 0, 0};       /* virtual left x,y / right x,y in -1..1 */
 bool     g_vstick_on[2] = {false, false};
 std::atomic<uint64_t> g_present_count{0};   /* accepted vkQueuePresentKHR calls (FPS overlay + perf log) */
+std::mutex g_capture_transition_lock; // Only begin/end; never taken by present or sampling.
 std::mutex g_pacing_lock;
 std::atomic<uint64_t> g_pacing_generation{0};
 uint64_t g_pacing_next_generation = 0, g_pacing_gpu_generation = 0; // g_pacing_lock
@@ -1808,26 +1809,37 @@ extern "C" int gxm_gpu_timing_status();
 extern "C" const char *gxm_gpu_driver_name();
 
 static jlong begin_performance_capture(bool timestamps) {
-    std::lock_guard<std::mutex> lock(g_pacing_lock);
-    if (timestamps) g_pacing_gpu_generation = gxm_gpu_timing_begin();
-    else if (g_pacing_gpu_generation) {
-        gxm_gpu_timing_end(g_pacing_gpu_generation);
-        g_pacing_gpu_generation = 0;
+    std::lock_guard<std::mutex> transition(g_capture_transition_lock);
+    uint64_t previous_gpu;
+    {
+        std::lock_guard<std::mutex> lock(g_pacing_lock);
+        g_pacing_generation.store(0, std::memory_order_relaxed);
+        previous_gpu = g_pacing_gpu_generation;
     }
-    g_pacing.reset();
-    g_pacing_generation.store(++g_pacing_next_generation, std::memory_order_relaxed);
-    return static_cast<jlong>(g_pacing_next_generation);
+    uint64_t gpu = 0;
+    if (timestamps) gpu = gxm_gpu_timing_begin();
+    else if (previous_gpu) gxm_gpu_timing_end(previous_gpu);
+    {
+        std::lock_guard<std::mutex> lock(g_pacing_lock);
+        g_pacing_gpu_generation = gpu;
+        g_pacing.reset();
+        g_pacing_generation.store(++g_pacing_next_generation, std::memory_order_relaxed);
+        return static_cast<jlong>(g_pacing_next_generation);
+    }
 }
 
 static void end_performance_capture(uint64_t generation) {
-    std::lock_guard<std::mutex> lock(g_pacing_lock);
-    if (!generation || g_pacing_generation.load(std::memory_order_relaxed) != generation) return;
-    g_pacing_generation.store(0, std::memory_order_relaxed);
-    g_pacing.reset();
-    if (g_pacing_gpu_generation) {
-        gxm_gpu_timing_end(g_pacing_gpu_generation);
+    std::lock_guard<std::mutex> transition(g_capture_transition_lock);
+    uint64_t gpu;
+    {
+        std::lock_guard<std::mutex> lock(g_pacing_lock);
+        if (!generation || g_pacing_generation.load(std::memory_order_relaxed) != generation) return;
+        g_pacing_generation.store(0, std::memory_order_relaxed);
+        g_pacing.reset();
+        gpu = g_pacing_gpu_generation;
         g_pacing_gpu_generation = 0;
     }
+    if (gpu) gxm_gpu_timing_end(gpu);
 }
 
 static jint take_performance_capture(JNIEnv *env, uint64_t generation, jlongArray gpu,

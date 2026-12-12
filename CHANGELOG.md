@@ -18,6 +18,14 @@
 
 See the [Retroid setup checks](PROGRESS.md#guided-startup-checks-on-retroid-pocket-6).
 
+## Android Mali diagnostic preview 2 (0.3.10-mali.2)
+
+Android version code: `14` (diagnostic package only).
+
+- Use the selected capture mode at launch. Keep slow sensor probes outside the pacing sample boundary and flag truncated pacing windows in the CSV.
+- Log repeated swapchain acquire failures even when no frames are presented. Keep GPU timing start and stop off the presentation-side pacing lock.
+- Name the preview and dev installs separately and point testers to the correct CSV setting.
+
 ## Android Mali diagnostic preview 1 (0.3.10-mali.1)
 
 Android version code: `13` (diagnostic package only).

@@ -2020,6 +2020,9 @@ public class LauncherActivity extends Activity {
         Intent i = new Intent(this, cls);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         if (BuildConfig.GR_BOOTSTRAP) i.putExtra(MainActivity.EXTRA_PREPARED_FPS, rate);
+        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
+            i.putExtra(MainActivity.EXTRA_PERFORMANCE_CAPTURE, PerformanceCapture.read(prefs).id);
+        }
         if (GpuDrivers.supportsCustomDrivers(this)) {
             GpuDrivers.Driver driver = selectedDriver();
             if (driver != null) {

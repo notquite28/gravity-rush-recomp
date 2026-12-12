@@ -49,6 +49,7 @@ public class MainActivity extends NativeActivity {
     private static final String LOG_FILE_NAME = "gravityport.log";
     static final String EXTRA_GPU_DRIVER_ID = "gpu_driver_id";
     static final String EXTRA_PREPARED_FPS = "prepared_fps";
+    static final String EXTRA_PERFORMANCE_CAPTURE = "performance_capture";
 
     private String[] preparedGameSpec() {
         if (!BuildConfig.GR_BOOTSTRAP) return null;
@@ -167,7 +168,7 @@ public class MainActivity extends NativeActivity {
         if (!BuildConfig.GR_BOOTSTRAP) extractShaders();
         super.onCreate(savedInstanceState);
         if (BuildConfig.GR_MALI_DIAGNOSTIC) {
-            captureMode = PerformanceCapture.read(getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE));
+            captureMode = PerformanceCapture.fromId(getIntent().getStringExtra(EXTRA_PERFORMANCE_CAPTURE));
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyPerformanceHints();
@@ -671,7 +672,9 @@ public class MainActivity extends NativeActivity {
         gamePerformance().shareCsv(csv -> {
             if (isFinishing() || isDestroyed()) return;
             if (csv == null) {
-                Toast.makeText(this, R.string.performance_csv_unavailable, Toast.LENGTH_SHORT).show();
+                int message = captureMode == PerformanceCapture.OFF ? R.string.performance_csv_capture_off
+                        : R.string.performance_csv_unavailable;
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                 return;
             }
             try {

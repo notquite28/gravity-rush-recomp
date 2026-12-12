@@ -34,7 +34,8 @@ final class GamePerformance {
             + "process_cpu_percent_one_core,game_pss_mib,system_available_ram_mib,battery_temp_c,android_thermal_status,"
             + "system_used_ram_mib,system_total_ram_mib,soc_temp_c,gpu_busy_percent,gpu_clock_mhz,"
             + "gpu_max_clock_mhz,game_kgsl_kernel_mib,gpu_queue_elapsed_ms_per_frame,"
-            + "gpu_timestamp_coverage_ms_per_frame,one_percent_low_fps,vulkan_driver\n";
+            + "gpu_timestamp_coverage_ms_per_frame,one_percent_low_fps,vulkan_driver,pacing_status\n";
+    private static final int PACING_OVERFLOW = -2; // Matches GrPacingWindow::OVERFLOW.
     private static final double MIB = 1024.0 * 1024;
     private static final double GIB = MIB * 1024;
 
@@ -236,6 +237,8 @@ final class GamePerformance {
             long tick = legacy ? 0 : SystemClock.uptimeMillis();
             long now = SystemClock.elapsedRealtime();
             long count = presentCount.getAsLong();
+            int intervalCount = readGraphics();
+            if (active != this) return;
             long elapsed = now - lastMs;
             long frames = count - lastPresentCount;
             boolean first = lastMs < 0;
@@ -263,13 +266,11 @@ final class GamePerformance {
             }
 
             if (active != this) return;
-            int intervalCount = readGraphics();
-            if (active != this) return;
             boolean hasGpu = capture.gpuTimestamps && sampler != null;
             String queue = hasGpu && gpu[1] >= 0 ? decimal.format(gpu[1] / 1_000_000.0) : "";
             String coverage = hasGpu && gpu[2] >= 0 ? decimal.format(gpu[2] / 1_000_000.0) : "";
             boolean show = display != null;
-            // A negative result means the native pacing window overflowed or the token is stale.
+            // Never compute pacing statistics from an incomplete or stale window.
             String graph = show && intervalCount > 0 ? FramePacing.graph(intervals, intervalCount) : "";
             double lowFps = intervalCount > 0 ? FramePacing.lowFps(intervals, intervalCount) : Double.NaN;
             String low = Double.isNaN(lowFps) ? "" : decimal.format(lowFps);
@@ -280,7 +281,8 @@ final class GamePerformance {
                     + (thermal == null ? "" : thermal.name()) + ","
                     + (hasRam ? decimal.format(freshProbe.usedRam() / MIB) + "," + decimal.format(freshProbe.totalRam / MIB) : ",") + ","
                     + freshProbe.soc + "," + freshProbe.busy + "," + freshProbe.clock + "," + freshProbe.maxClock
-                    + "," + freshProbe.kgslMemory + "," + queue + "," + coverage + "," + low + "," + csvDriver + "\n");
+                    + "," + freshProbe.kgslMemory + "," + queue + "," + coverage + "," + low + "," + csvDriver + ","
+                    + (intervalCount == PACING_OVERFLOW ? "overflow" : "") + "\n");
 
             if (active != this) return;
             if (show && display != null) {

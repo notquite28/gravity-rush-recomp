@@ -287,16 +287,30 @@ Use **Share performance CSV** from the cog menu to save a run. For a fair compar
 
 #### Mali diagnostic preview
 
-Build with the staged key-free kit:
+Build and sign with the staged key-free kit and the preview's persistent signing
+key. Set `out` to an existing absolute output directory and
+`diagnostic_keystore` to the preview keystore. Run from the repository root:
 
 ```sh
-(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit" -PmaliDiagnostic=true)
+(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit" -PmaliDiagnostic=true) || exit 1
+unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
+bt="$ANDROID_HOME/build-tools/35.0.0"
+apk="$out/gravity-rush-malidiag-arm64.apk"
+# Refuse the regular bootstrap if its build overwrote the shared unsigned output.
+package=$("$bt/aapt2" dump packagename "$unsigned")
+test "$package" = com.gravityport.app.bootstrap.malidiag || exit 1
+python android/tools/verify_bootstrap_apk.py "$unsigned" "$kit" || exit 1
+"$bt/zipalign" -P 16 -f 4 "$unsigned" "$apk" || exit 1
+"$bt/apksigner" sign --ks "$diagnostic_keystore" "$apk" || exit 1
+"$bt/apksigner" verify --verbose --print-certs "$apk" || exit 1
+"$bt/zipalign" -c -P 16 4 "$apk" || exit 1
+python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
 ```
 
-The release APK is unsigned. Align, sign with the diagnostic package's own
-persistent signing key, and audit it as described under [Signing](#signing-verification-and-ci).
-The package is `com.gravityport.app.bootstrap.malidiag`, separate from the regular
-bootstrap. An `assembleDebug` build adds `.dev` to that package ID.
+Confirm the signing certificate matches the previous preview before distributing
+an update. **Gravity Rush Mali Preview** is separate from the regular bootstrap.
+An `assembleDebug` build adds `.dev` to its package ID and uses the **Gravity Rush
+Mali Dev** label.
 Import your own game and, optionally, a compatible compiled build ZIP and a save.
 In **Diagnostics**, use **Renderer experiment** to change one renderer setting
 at a time. **Performance capture** is independent of the overlay: choose

@@ -32,7 +32,7 @@
         android:hasCode="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="@string/app_name"
+        android:label="${launcherLabel}"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
         <!-- launcher + settings screen (main process); starts one of the two game activities -->

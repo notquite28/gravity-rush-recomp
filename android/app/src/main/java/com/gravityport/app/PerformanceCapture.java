@@ -29,7 +29,10 @@ enum PerformanceCapture {
     }
 
     static PerformanceCapture read(SharedPreferences prefs) {
-        String saved = prefs.getString(KEY, null);
+        return fromId(prefs.getString(KEY, null));
+    }
+
+    static PerformanceCapture fromId(String saved) {
         for (PerformanceCapture capture : OPTIONS) {
             if (capture.id.equals(saved)) return capture;
         }

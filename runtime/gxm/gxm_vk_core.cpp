@@ -904,8 +904,20 @@ bool vk_present(const DisplayFB &fb) {
         VkSemaphore acq = V.sc.acquire_sem[ci];
         uint32_t idx = 0;
         uint64_t pa0 = rt_time_us();
-        VkResult r = vkAcquireNextImageKHR(V.dev, V.sc.sc, 1000000000ull, acq, VK_NULL_HANDLE, &idx); g_prof.acq_us += rt_time_us() - pa0;
-        if (V.mali_diag) g_prof.mali.acquire.record(r);
+        VkResult r = vkAcquireNextImageKHR(V.dev, V.sc.sc, 1000000000ull, acq, VK_NULL_HANDLE, &idx);
+        const uint64_t after_acquire = rt_time_us();
+        g_prof.acq_us += after_acquire - pa0;
+        if (V.mali_diag) {
+            g_prof.mali.acquire.record(r);
+            if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+                // A stalled acquire may never reach the normal 300-present summary.
+                static uint64_t next_failure_snapshot = 0; // pres_mu
+                if (after_acquire >= next_failure_snapshot) {
+                    next_failure_snapshot = after_acquire + 5'000'000;
+                    log_mali_profile(after_acquire);
+                }
+            }
+        }
         if (r == VK_ERROR_OUT_OF_DATE_KHR) { if (!create_swapchain()) return false; continue; }
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { GXM_LOGW("acquire failed %d", (int)r); return false; }
         VkCommandBuffer cb = V.pres_cb[ci]; vkResetCommandBuffer(cb, 0);
