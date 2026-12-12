@@ -3,6 +3,8 @@ package com.gravityport.app;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -15,10 +17,12 @@ import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Display;
@@ -35,9 +39,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.app.AlertDialog;
 
-import androidx.core.content.FileProvider;
-
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -492,19 +499,7 @@ public class MainActivity extends NativeActivity {
             return;
         }
 
-        try {
-            Uri uri = FileProvider.getUriForFile(
-                    this, getPackageName() + ".fileprovider", logFile);
-            Intent sendIntent = new Intent(Intent.ACTION_SEND);
-            sendIntent.setType("text/plain");
-            sendIntent.putExtra(Intent.EXTRA_STREAM, uri);
-            sendIntent.putExtra(Intent.EXTRA_SUBJECT, "Gravity Rush Log");
-            sendIntent.putExtra(Intent.EXTRA_TEXT, "Gravity Rush diagnostic log");
-            sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(sendIntent, getString(R.string.share_log)));
-        } catch (IllegalArgumentException | ActivityNotFoundException e) {
-            Toast.makeText(this, "Unable to share log: " + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
+        exportDiagnostic(logFile, "gravity-rush-log", ".txt", "text/plain", R.string.share_log);
     }
 
     private GamePerformance gamePerformance() {
@@ -677,18 +672,66 @@ public class MainActivity extends NativeActivity {
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                 return;
             }
-            try {
-                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", csv);
-                Intent send = new Intent(Intent.ACTION_SEND);
-                send.setType("text/csv");
-                send.putExtra(Intent.EXTRA_STREAM, uri);
-                send.setClipData(ClipData.newRawUri(getString(R.string.share_performance_csv), uri));
-                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(send, getString(R.string.share_performance_csv)));
-            } catch (IllegalArgumentException | ActivityNotFoundException e) {
-                Toast.makeText(this, R.string.performance_csv_share_failed, Toast.LENGTH_LONG).show();
-            }
+            exportDiagnostic(csv, "gravity-rush-performance-" + captureMode.id,
+                    ".csv", "text/csv", R.string.share_performance_csv);
         });
+    }
+
+    private void exportDiagnostic(File source, String prefix, String extension, String mimeType, int shareTitle) {
+        new Thread(() -> {
+            ContentResolver resolver = getContentResolver();
+            String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
+            String name = prefix + "_" + timestamp + extension;
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Gravity Rush Diagnostics/");
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = null;
+            try {
+                uri = resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+                if (uri == null) throw new IOException("Unable to create Downloads entry");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new IOException("Unable to open Downloads entry");
+                    Files.copy(source.toPath(), out);
+                }
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                if (resolver.update(uri, values, null, null) != 1) throw new IOException("Unable to publish Downloads entry");
+            } catch (IOException | IllegalArgumentException | SecurityException e) {
+                Log.w("GravityPort", "Unable to export diagnostic file", e);
+                if (uri != null) {
+                    try {
+                        resolver.delete(uri, null, null);
+                    } catch (IllegalArgumentException | SecurityException cleanupError) {
+                        Log.w("GravityPort", "Unable to remove incomplete diagnostic export", cleanupError);
+                    }
+                }
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, R.string.diagnostic_export_failed, Toast.LENGTH_LONG).show();
+                    }
+                });
+                return;
+            }
+
+            Uri saved = uri;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Toast.makeText(this, R.string.diagnostic_export_saved, Toast.LENGTH_LONG).show();
+                if (!resumed) return;
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mimeType);
+                send.putExtra(Intent.EXTRA_STREAM, saved);
+                send.setClipData(ClipData.newRawUri(getString(shareTitle), saved));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(send, getString(shareTitle)));
+                } catch (ActivityNotFoundException e) {
+                    // The file is already available in Downloads.
+                }
+            });
+        }, "DiagnosticExport").start();
     }
 
     // ---------------------------------------------------------------- game menu and exit

@@ -283,7 +283,12 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 
 **GPU work** estimates how much time the frame's scene and upload timestamp intervals cover. It excludes gaps and counts overlapping intervals only once. **Queue** is the full first-to-last span, so it includes the gaps. Neither is a hardware utilization counter: individual intervals can still overlap work from earlier submissions, and neither explicitly times the swapchain blit or measures display latency. Timestamp metrics need driver support. The overlay distinguishes startup sampling, no completed sample in the window, and unavailable timing. Both values and the 1% low are recorded in the CSV.
 
-Use **Share performance CSV** from the cog menu to save a run. For a fair comparison, start each run at a similar battery temperature and compare the same scene at the same resolution, with only the frame rate or driver changed. Export each run before starting the next.
+**Share performance CSV** and **Share Log** in the cog menu save timestamped
+copies to **Downloads → Gravity Rush Diagnostics** before opening Android's share
+sheet. CSV filenames include the capture mode. For a fair comparison, start each
+run at a similar battery temperature and compare the same scene at the same
+resolution, with only the frame rate or driver changed. Export each run before
+starting the next.
 
 #### Mali diagnostic preview
 

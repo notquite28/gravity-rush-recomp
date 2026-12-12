@@ -15,6 +15,7 @@
   the launcher during removal. Saves and the bootstrap build cache stay put.
 - Import [saves from retail Vita, Vita3K, Vita3K+, or the Android port](BUILD.md#import-and-export-saves). Raw retail backups can include both readable and encrypted checkpoints. The importer lists recovered slots that pass the Vita integrity check, even if their original slot information is missing.
 - Choose which checkpoint **Continue** should load. Android backs up the previous save, rejects ZIPs containing more than one save, and ignores deleted-slot payloads when importing a plaintext backup.
+- **Share Log** and **Share performance CSV** save timestamped copies in **Downloads → Gravity Rush Diagnostics** before opening Android's share sheet. CSV filenames include the capture mode.
 
 See the [Retroid setup checks](PROGRESS.md#guided-startup-checks-on-retroid-pocket-6).
 
