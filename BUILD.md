@@ -186,15 +186,19 @@ See [measured build times and test limits](PROGRESS.md#pc-and-phone-build-times)
 
 ### Open the in-game menu
 
-Tap the **settings cog in the top-right corner**. It opens Resume, Performance
-overlay, Recenter, Share log, Share performance CSV, touch controls, Graphics &
-control settings, and Quit game. Recenter and Share log no longer have separate
-floating shortcuts.
+On **bootstrap 0.3.9**, tap the **settings cog in the top-right corner** or hold
+the physical **Back** button. The cog remains available with touch controls
+hidden. A short Back press does not open the menu.
 
-The cog is always available, including on installations that previously hid the
-shortcuts. The old hide-shortcuts setting and `GR_HIDE_OVERLAY` override no longer
-hide the menu. A held physical Back button remains an alternative. Do not rely
-on holding a Back gesture with Android gesture navigation.
+In builds from the **current source**, press **Back once** or tap the cog.
+Auto mode hides the cog and touch controls when a gamepad is connected, and
+Hidden mode hides both regardless of the gamepad. With the cog hidden, use the
+device's physical or virtual Back button. The old hide-shortcuts setting and
+`GR_HIDE_OVERLAY` override do not control the menu in current-source builds.
+
+The menu includes Resume, Performance overlay, Recenter, Share log, Share
+performance CSV, touch controls, Graphics & control settings, and Quit game.
+Recenter and Share log have no separate floating shortcuts.
 
 Opening the menu does not restart the game. Graphics & control settings and
 Quit game ask for confirmation because progress since the last save is lost.

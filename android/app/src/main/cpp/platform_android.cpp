@@ -309,7 +309,6 @@ uint64_t g_r2_down_us = 0, g_swipe_start_us = 0;
 float    g_swipe_dir[2] = {0.0f, -1.0f};
 constexpr uint64_t kSwipeDelayUs = 70000;      /* wait for a possible second trigger before treating R2 as dodge */
 constexpr uint64_t kSwipeDurUs = 160000;
-bool g_back_down_handled = false;
 
 uint64_t now_us() {
     struct timespec ts{};
@@ -1033,15 +1032,8 @@ int32_t gr_platform_handle_input_event(const AInputEvent *event) {
         int32_t keycode = AKeyEvent_getKeyCode(event);
         int32_t action = AKeyEvent_getAction(event);
         if (keycode == AKEYCODE_BACK) {
-            /* short press: nothing (the Vita has no back button); long press: menu with exit */
-            if (action == AKEY_EVENT_ACTION_DOWN &&
-                (AKeyEvent_getRepeatCount(event) >= 1 || (AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_LONG_PRESS)) &&
-                !g_back_down_handled) {
-                g_back_down_handled = true;
+            if (action == AKEY_EVENT_ACTION_DOWN && AKeyEvent_getRepeatCount(event) == 0)
                 gr_platform_show_menu();
-            } else if (action == AKEY_EVENT_ACTION_UP) {
-                g_back_down_handled = false;
-            }
             return 1;
         }
         bool is_l2 = (keycode == AKEYCODE_BUTTON_L2), is_r2 = (keycode == AKEYCODE_BUTTON_R2);
@@ -1787,7 +1779,7 @@ Java_com_gravityport_app_MainActivity_nativeTouchStick(JNIEnv *env, jobject thiz
     pthread_mutex_unlock(&g_input_lock);
 }
 
-/* ================= menu (back long-press), FPS counter, perf summary ================= */
+/* ================= menu (Back), FPS counter, perf summary ================= */
 void gr_platform_show_menu(void) {
     JNIEnv *env = thread_env();
     if (!env || !g_activity) return;

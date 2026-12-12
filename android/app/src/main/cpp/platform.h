@@ -39,7 +39,7 @@ void gr_platform_set_sensors_active(int active);
 void gr_platform_process_sensor_events(void);
 void gr_platform_set_sensor_ident(int id);
 void gr_platform_shutdown(void);
-void gr_platform_show_menu(void);          /* back long-press: Java game menu (resume / FPS overlay / settings / quit) */
+void gr_platform_show_menu(void);          /* Back: Java game menu (resume / FPS overlay / settings / quit) */
 void gr_hint_start(void);   /* ADPF hint session + thread placement log (gr_perfhint.cpp) */
 void gr_hint_frame(void);   /* once per presented frame */
 long gr_gpu_clock_mhz(void);

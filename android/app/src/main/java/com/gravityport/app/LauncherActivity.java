@@ -575,6 +575,7 @@ public class LauncherActivity extends Activity {
         tc.check(tcv.equals("on") ? tcOn.getId() : (tcv.equals("off") ? tcOff.getId() : tcAuto.getId()));
         tc.setOnCheckedChangeListener((g, id) -> prefs.edit().putString(P_TOUCH, id == tcOn.getId() ? "on" : (id == tcOff.getId() ? "off" : "auto")).apply());
         col.addView(tc);
+        hint(col, "Hiding controls also hides the in-game cog. Use a device Back button to open the menu.");
     }
 
     private void buildUi() {
@@ -705,7 +706,7 @@ public class LauncherActivity extends Activity {
         col.addView(tilt);
 
         addTouchSettings(col);
-        hint(col, "Tap the settings cog at the top-right in game for Recenter, Share log, performance controls, and settings.");
+        hint(col, "The in-game cog appears with on-screen controls. Press Back to open the menu when using a gamepad.");
 
         col = settingsPanel(pages);
         col.addView(section("Saves"));
@@ -806,7 +807,7 @@ public class LauncherActivity extends Activity {
         hint(col, "All visible modes record the same performance CSV.");
         col.addView(section("Startup"));
         col.addView(toggle("Go straight to the game", P_SKIP, false));
-        hint(col, "Skip this screen on startup. Open the in-game cog menu and choose Graphics & control settings to return.");
+        hint(col, "Skip this screen on startup. Open the in-game menu with Back or the cog and choose Graphics & control settings to return.");
         actionButton(col, "Run setup guide", false, () -> {
             prefs.edit().putBoolean(P_SETUP_COMPLETE, false).apply();
             showSetupStep(1);
@@ -816,7 +817,7 @@ public class LauncherActivity extends Activity {
         hint(col, "Records GPU profiling details in a larger log. Leave off for normal play.");
         addUpdateButton(col);
 
-        TextView help = label("Tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
+        TextView help = label("Press Back or tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
         help.setPadding(0, dp(16), 0, 0);
         col.addView(help);
 
