@@ -42,7 +42,7 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
 - **Guided setup and build transfer.** First-time setup walks through Import, Graphics, Controls, and Ready. Export a compatible compiled build ZIP to another Android device to avoid recompiling there; game data and saves move separately.
-- **In-game settings cog.** A single top-right button opens Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. No held Back gesture is needed.
+- **In-game menu.** Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. See [how to open the menu](#android-updates-and-controls) for your build.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
 - **Performance monitoring.** Choose Off, Minimal, Medium, or Full in the launcher or in-game cog. Minimal shows FPS; Full includes CPU, memory, temperatures, GPU timings, and the active Vulkan driver. All visible modes record the same diagnostic CSV.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
@@ -142,12 +142,15 @@ Settings save automatically and apply on the next Play. **Run setup guide**
 under App reopens setup without resetting your choices. Start with 30 fps and
 the System driver. Lower internal resolution if performance is poor.
 
-Tap the **settings cog in the top-right corner**. Recenter and Share log
-are inside that menu rather than separate floating buttons. The cog stays
-visible even if an older installation hid the shortcut buttons. A held physical
-Back button remains an alternative, but a held Android Back gesture is not
-required. Returning to Graphics & control settings or quitting loses progress
-since the last save.
+On **bootstrap 0.3.9**, tap the **settings cog in the top-right corner** or hold
+the physical **Back** button. The cog is available even with touch controls
+hidden. A short Back press does not open the menu.
+
+In builds from the **current source**, press **Back once** or tap the cog.
+The cog appears only while on-screen touch controls are visible. Recenter and
+Share log are in the menu rather than on separate floating buttons.
+Returning to Graphics & control settings or quitting loses progress since the
+last save.
 
 To move devices, use **Saves & data → Export compiled build ZIP** on the source,
 then **Import compiled build ZIP** on the destination with the same compatible
