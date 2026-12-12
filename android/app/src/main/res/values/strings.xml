@@ -11,6 +11,13 @@
     <string name="performance_overlay_minimal">Minimal</string>
     <string name="performance_overlay_medium">Medium</string>
     <string name="performance_overlay_full">Full</string>
+    <string name="mali_capture_title">Performance capture (restart)</string>
+    <string name="mali_capture_default">Default (follow overlay)</string>
+    <string name="mali_capture_off">Off (FPS-only overlay)</string>
+    <string name="mali_capture_pacing">Frame pacing</string>
+    <string name="mali_capture_sensors">Frame pacing and sensors</string>
+    <string name="mali_capture_timestamps">Frame pacing and GPU timestamps</string>
+    <string name="mali_capture_all">Frame pacing, sensors and GPU timestamps</string>
     <string name="share_performance_csv">Share performance CSV</string>
     <string name="performance_waiting">Sampling…</string>
     <string name="performance_unavailable">—</string>
@@ -33,7 +40,7 @@
     <string name="performance_thermal_critical">Critical</string>
     <string name="performance_thermal_emergency">Emergency</string>
     <string name="performance_thermal_shutdown">Shutdown</string>
-    <string name="performance_csv_unavailable">No performance CSV yet. Turn on the performance overlay to record samples.</string>
+    <string name="performance_csv_unavailable">No performance CSV yet. Choose Medium or Full to record samples.</string>
     <string name="performance_csv_share_failed">Unable to share performance CSV</string>
     <string name="menu_settings">Launcher settings</string>
     <string name="menu_settings_confirm">The game has to restart to change settings. Progress since the last save is lost. Continue?</string>

@@ -10,6 +10,24 @@ final class FramePacing {
 
     private FramePacing() {}
 
+    /** One FPS popup run. Returns a new display value in tenths of an FPS, or -1 to leave it alone. */
+    static final class PresentRate {
+        private long lastCount = -1, lastMs, shownTenths = -1;
+
+        long sampleTenths(long count, long nowMs) {
+            long elapsed = nowMs - lastMs;
+            long frames = count - lastCount;
+            boolean hasDelta = lastCount >= 0 && frames >= 0 && elapsed > 0;
+            lastMs = nowMs;
+            lastCount = count;
+            if (!hasDelta) return -1;
+            long tenths = Math.round(frames * 10_000.0 / elapsed);
+            if (tenths == shownTenths) return -1;
+            shownTenths = tenths;
+            return tenths;
+        }
+    }
+
     static String graph(long[] intervals, int count) {
         int columns = Math.min(count, GRAPH_COLUMNS);
         StringBuilder graph = new StringBuilder(columns);

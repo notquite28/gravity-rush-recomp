@@ -3,6 +3,10 @@ plugins {
 }
 
 def bootstrapTools = project.findProperty('bootstrapTools')
+def maliDiagnostic = project.findProperty('maliDiagnostic') == 'true'
+if (maliDiagnostic && bootstrapTools == null) {
+    throw new GradleException('maliDiagnostic requires a bootstrap build with bootstrapTools')
+}
 if (bootstrapTools != null && (project.hasProperty('prebuilt') || project.hasProperty('genDir') ||
         project.findProperty('build60') == 'true' || (project.findProperty('abis') ?: 'arm64-v8a') != 'arm64-v8a')) {
     throw new GradleException('bootstrapTools requires arm64-v8a and cannot be combined with prebuilt, genDir, or build60')
@@ -28,12 +32,14 @@ android {
     ndkVersion '27.0.12077973'
 
     defaultConfig {
-        applicationId (bootstrapTools == null ? 'com.gravityport.app' : 'com.gravityport.app.bootstrap')
+        applicationId (maliDiagnostic ? 'com.gravityport.app.bootstrap.malidiag'
+                : bootstrapTools == null ? 'com.gravityport.app' : 'com.gravityport.app.bootstrap')
         buildConfigField 'boolean', 'GR_BOOTSTRAP', String.valueOf(bootstrapTools != null)
+        buildConfigField 'boolean', 'GR_MALI_DIAGNOSTIC', String.valueOf(maliDiagnostic)
         minSdk 29
         targetSdk 35
-        versionCode (bootstrapTools == null ? 2 : 12)
-        versionName (bootstrapTools == null ? '0.2.0' : '0.3.9')
+        versionCode (maliDiagnostic ? 13 : bootstrapTools == null ? 2 : 12)
+        versionName (maliDiagnostic ? '0.3.10-mali.1' : bootstrapTools == null ? '0.2.0' : '0.3.9')
 
         ndk {
             // -Pabis=x86_64 (or arm64-v8a) builds one ABI only (the generated code takes a while per ABI)
@@ -57,6 +63,7 @@ android {
         debug {
             debuggable true
             jniDebuggable true
+            if (maliDiagnostic) applicationIdSuffix '.dev'
         }
         release {
             // The bootstrap release is signed outside Gradle with the existing update key.

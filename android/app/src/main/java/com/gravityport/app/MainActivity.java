@@ -18,6 +18,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Display;
 import android.view.Gravity;
@@ -36,6 +38,8 @@ import android.app.AlertDialog;
 import androidx.core.content.FileProvider;
 
 import java.io.File;
+import java.util.Locale;
+import java.util.function.Consumer;
 
 /** Base game activity. The concrete subclasses (Game30Activity / Game60Activity) load the matching native library
  *  (they differ only in the generated game code: stock 30 fps or the 60 fps patch set); the JNI methods below are
@@ -69,7 +73,13 @@ public class MainActivity extends NativeActivity {
     private PopupWindow menuOverlayPopup;
     private PopupWindow performancePopup;
     private final Handler performanceHandler = new Handler(Looper.getMainLooper());
-    private final Runnable showPerformancePopup = this::updatePerformanceOverlay;
+    private final Runnable retryPerformanceOverlay = this::updatePerformanceOverlay;
+    private final Runnable sampleMinimalFps = this::updateMinimalFps;
+    private PerformanceOverlay performanceMode = PerformanceOverlay.OFF;
+    private PerformanceCapture captureMode = PerformanceCapture.DEFAULT;
+    private PerformanceCapture activeCapture;
+    private long captureGeneration;
+    private FramePacing.PresentRate minimalFpsRate;
     private GamePerformance performance;
     private boolean resumed;
     private AlertDialog menuDialog;
@@ -89,8 +99,10 @@ public class MainActivity extends NativeActivity {
     private native long nativeBeginGpuTiming();
     private native void nativeEndGpuTiming(long generation);
     private native int nativeTakeGraphicsSample(long generation, long[] gpu, long[] intervals);
+    private native long nativeBeginPerformanceCapture(boolean gpuTimestamps);
+    private native void nativeEndPerformanceCapture(long generation);
+    private native int nativeTakePerformanceCapture(long generation, long[] gpu, long[] intervals);
     private native String nativeGraphicsDriver();
-    private long gpuTimingGeneration;
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
 
@@ -154,6 +166,9 @@ public class MainActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         if (!BuildConfig.GR_BOOTSTRAP) extractShaders();
         super.onCreate(savedInstanceState);
+        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
+            captureMode = PerformanceCapture.read(getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE));
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyPerformanceHints();
         applyImmersiveMode();
@@ -493,51 +508,141 @@ public class MainActivity extends NativeActivity {
 
     private GamePerformance gamePerformance() {
         if (performance == null) {
-            performance = new GamePerformance(this, performanceHandler, this::safePresentCount,
-                    this::nativeTakeGraphicsSample, this::nativeGraphicsDriver);
+            performance = new GamePerformance(this, performanceHandler, this::safePresentCount, this::nativeGraphicsDriver);
         }
         return performance;
     }
 
     private void updatePerformanceOverlay() {
-        PerformanceOverlay mode = PerformanceOverlay.read(getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE));
-        if (!resumed || isFinishing() || isDestroyed() || mode == PerformanceOverlay.OFF) {
+        performanceHandler.removeCallbacks(retryPerformanceOverlay);
+        if (!resumed || isFinishing() || isDestroyed()) {
             hidePerformanceOverlay();
             return;
         }
-        if (performancePopup != null) {
-            gamePerformance().setMode(mode);
-            return;
+
+        PerformanceOverlay mode = PerformanceOverlay.read(getSharedPreferences(LauncherActivity.PREFS, MODE_PRIVATE));
+        PerformanceCapture nextCapture = captureMode.enabledFor(mode) ? captureMode : null;
+        boolean captureChanged = activeCapture != nextCapture;
+        if (captureChanged) stopPerformanceCapture();
+
+        if (mode == PerformanceOverlay.OFF) {
+            dismissPerformancePopup();
+        } else {
+            if (captureMode == PerformanceCapture.OFF) mode = PerformanceOverlay.MINIMAL;
+            if (performancePopup == null) {
+                View decorView = getWindow().getDecorView();
+                if (decorView.getWindowToken() == null) {
+                    performanceHandler.postDelayed(retryPerformanceOverlay, 200);
+                    mode = PerformanceOverlay.OFF;
+                } else {
+                    showPerformancePopup(decorView);
+                }
+            }
         }
-        View decorView = getWindow().getDecorView();
-        if (decorView.getWindowToken() == null) {
-            performanceHandler.postDelayed(showPerformancePopup, 200);
-            return;
+
+        boolean popupChanged = mode != performanceMode;
+        performanceMode = mode;
+        if (popupChanged) {
+            stopMinimalFps();
+            if (mode != PerformanceOverlay.OFF) setPerformanceReadout(getString(R.string.performance_waiting));
         }
+
+        if (captureChanged && nextCapture != null) {
+            startPerformanceCapture(nextCapture);
+        } else if (popupChanged && activeCapture != null) {
+            performance.setDisplay(performanceDisplay(), performanceMode);
+        }
+        if (popupChanged && mode == PerformanceOverlay.MINIMAL) {
+            minimalFpsRate = new FramePacing.PresentRate();
+            updateMinimalFps();
+        }
+    }
+
+    private Consumer<String> performanceDisplay() {
+        return performanceMode == PerformanceOverlay.MEDIUM || performanceMode == PerformanceOverlay.FULL
+                ? this::setPerformanceReadout : null;
+    }
+
+    private void setPerformanceReadout(String text) {
+        TextView view = (TextView) performancePopup.getContentView();
+        if (!text.contentEquals(view.getText())) view.setText(text);
+    }
+
+    private void showPerformancePopup(View decorView) {
         TextView readout = new TextView(this);
         readout.setTextColor(Color.WHITE);
         readout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         readout.setTypeface(android.graphics.Typeface.MONOSPACE);
         readout.setBackgroundColor(0x99000000);
         readout.setPadding(dpToPx(8), dpToPx(2), dpToPx(8), dpToPx(2));
-        readout.setText(R.string.performance_waiting);
         performancePopup = new PopupWindow(readout, ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, false);
         performancePopup.setTouchable(false);
         performancePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         performancePopup.showAtLocation(decorView, Gravity.TOP | Gravity.START, dpToPx(16), dpToPx(16));
-        gpuTimingGeneration = beginGpuTiming();
-        gamePerformance().start(readout::setText, gpuTimingGeneration, mode);
+    }
+
+    private void updateMinimalFps() {
+        long count = safePresentCount();
+        if (count < 0) {
+            setPerformanceReadout(getString(R.string.performance_readout_minimal, getString(R.string.performance_unavailable)));
+            return;
+        }
+        long tenths = minimalFpsRate.sampleTenths(count, SystemClock.elapsedRealtime());
+        if (tenths >= 0) {
+            String fps = String.format(Locale.ROOT, "%.1f", tenths / 10.0);
+            setPerformanceReadout(getString(R.string.performance_readout_minimal, fps));
+        }
+        performanceHandler.postDelayed(sampleMinimalFps, 1_000);
+    }
+
+    private void stopMinimalFps() {
+        performanceHandler.removeCallbacks(sampleMinimalFps);
+        minimalFpsRate = null;
+    }
+
+    private void startPerformanceCapture(PerformanceCapture capture) {
+        boolean legacy = capture == PerformanceCapture.DEFAULT;
+        long generation = beginPerformanceCapture(capture);
+        GamePerformance.GraphicsSampler sampler = generation == 0 ? null : legacy
+                ? (gpu, intervals) -> nativeTakeGraphicsSample(generation, gpu, intervals)
+                : (gpu, intervals) -> nativeTakePerformanceCapture(generation, gpu, intervals);
+        activeCapture = capture;
+        captureGeneration = generation;
+        logPerformanceCapture("start");
+        gamePerformance().start(capture, sampler, performanceDisplay(), performanceMode);
+    }
+
+    private void stopPerformanceCapture() {
+        if (activeCapture == null) return;
+        performance.stop();
+        if (captureGeneration != 0) {
+            try {
+                if (activeCapture == PerformanceCapture.DEFAULT) nativeEndGpuTiming(captureGeneration);
+                else nativeEndPerformanceCapture(captureGeneration);
+            } catch (UnsatisfiedLinkError ignored) {
+                // Older private prebuilts may lack timing JNI.
+            }
+            captureGeneration = 0;
+        }
+        logPerformanceCapture("end");
+        activeCapture = null;
+    }
+
+    private void logPerformanceCapture(String action) {
+        Log.i("GravityPort", "PERF capture " + action + " mode=" + activeCapture.id + " popup=" + performanceMode);
     }
 
     private void hidePerformanceOverlay() {
-        performanceHandler.removeCallbacks(showPerformancePopup);
-        if (performance != null) performance.stop();
+        performanceHandler.removeCallbacks(retryPerformanceOverlay);
+        stopMinimalFps();
+        stopPerformanceCapture();
+        dismissPerformancePopup();
+        performanceMode = PerformanceOverlay.OFF;
+    }
+
+    private void dismissPerformancePopup() {
         if (performancePopup != null) {
-            if (gpuTimingGeneration != 0) {
-                nativeEndGpuTiming(gpuTimingGeneration);
-                gpuTimingGeneration = 0;
-            }
             try { performancePopup.dismiss(); } catch (IllegalArgumentException ignored) { }
             performancePopup = null;
         }
@@ -551,11 +656,13 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    private long beginGpuTiming() {
+    private long beginPerformanceCapture(PerformanceCapture capture) {
         try {
-            return nativeBeginGpuTiming();
+            return capture == PerformanceCapture.DEFAULT
+                    ? nativeBeginGpuTiming()
+                    : nativeBeginPerformanceCapture(capture.gpuTimestamps);
         } catch (UnsatisfiedLinkError ignored) {
-            return 0;  // Private standard prebuilts may lack generation-aware GPU timing.
+            return 0;  // Private standard prebuilts may lack generation-aware timing.
         }
     }
 

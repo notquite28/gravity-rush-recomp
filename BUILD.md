@@ -52,7 +52,10 @@ Do not use `android/package_apk.sh` to verify FPS variants. Its fallback can cop
 
 Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The bootstrap imports your PCSA00011 01.01 dump and builds the game on the phone. It ships no Vita keys. Choose either a decrypted ZIP or a PKG and matching license.
 
-This is the only build for GitHub Releases: `gravity-rush-bootstrap-arm64.apk`. Both import methods and both frame rates use that same APK. The standard APK is for private development only.
+
+The regular GitHub release is `gravity-rush-bootstrap-arm64.apk`. The separate
+[Mali diagnostic preview](#mali-diagnostic-preview) is also a key-free bootstrap.
+The standard APK is for private development only.
 
 Bootstrap 0.3.9 uses Android version code 12. Update in place with the same
 signing certificate to retain game data, saves, settings, imported drivers, and
@@ -262,10 +265,11 @@ Quit game ask for confirmation because progress since the last save is lost.
 ### Compare performance runs
 
 Choose **Performance overlay** in the launcher or the in-game cog menu.
-**Minimal** shows FPS. **Medium** adds 1% low, the frame-pacing graph, and
-thermal status. **Full** adds CPU, memory, temperatures, GPU readings, and the
-Vulkan driver. Changes apply immediately in-game. All three visible modes
-collect the same diagnostics and CSV; choose **Off** to stop sampling.
+**Minimal** shows FPS only, without GPU timing, sensor polling, or CSV
+recording. **Medium** shows 1% low, the frame-pacing graph, and thermal status.
+**Full** also shows CPU, memory, temperatures, GPU readings, and the Vulkan
+driver. Medium and Full collect the same diagnostics and CSV. Changes apply
+immediately in-game; choose **Off** to stop sampling.
 
 FPS and frame intervals come from accepted Vulkan presents, not display scanout.
 The pacing graph shows peak intervals in chronological bins, capped at 50 ms.
@@ -280,6 +284,26 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 **GPU work** estimates how much time the frame's scene and upload timestamp intervals cover. It excludes gaps and counts overlapping intervals only once. **Queue** is the full first-to-last span, so it includes the gaps. Neither is a hardware utilization counter: individual intervals can still overlap work from earlier submissions, and neither explicitly times the swapchain blit or measures display latency. Timestamp metrics need driver support. The overlay distinguishes startup sampling, no completed sample in the window, and unavailable timing. Both values and the 1% low are recorded in the CSV.
 
 Use **Share performance CSV** from the cog menu to save a run. For a fair comparison, start each run at a similar battery temperature and compare the same scene at the same resolution, with only the frame rate or driver changed. Export each run before starting the next.
+
+#### Mali diagnostic preview
+
+Build with the staged key-free kit:
+
+```sh
+(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit" -PmaliDiagnostic=true)
+```
+
+The release APK is unsigned. Align, sign with the diagnostic package's own
+persistent signing key, and audit it as described under [Signing](#signing-verification-and-ci).
+The package is `com.gravityport.app.bootstrap.malidiag`, separate from the regular
+bootstrap. An `assembleDebug` build adds `.dev` to that package ID.
+Import your own game and, optionally, a compatible compiled build ZIP and a save.
+In **Diagnostics**, use **Renderer experiment** to change one renderer setting
+at a time. **Performance capture** is independent of the overlay: choose
+**Off** for FPS-only text, or hide the overlay while capturing pacing, sensors,
+or GPU timestamps to CSV. These choices apply when the game restarts. Leave
+**Extra renderer counters** and **Detailed performance logging** off for timing
+comparisons. See [issue #1](https://github.com/notquite28/gravity-rush-recomp/issues/1).
 
 ## Manual generation and Windows
 

@@ -57,6 +57,9 @@ public class LauncherActivity extends Activity {
     static final String P_STICK = "stick_x100";
     static final String P_PS4 = "ps4_controls";
     static final String P_PERF = "verbose_perf";
+    private static final String P_MALI_EXPERIMENT = "mali_renderer_experiment";
+    private static final String P_MALI_EXTRA_COUNTERS = "mali_extra_counters";
+    private static final boolean CHECK_RELEASE_UPDATES = BuildConfig.GR_BOOTSTRAP && !BuildConfig.GR_MALI_DIAGNOSTIC;
     static final String P_WIDE = "widescreen";            // legacy toggle (false -> 16:9)
     static final String P_ASPECT = "aspect";               // "native" | "16:9" | "21:9" | "4:3" | "custom"
     static final String P_ASPECT_CUSTOM = "aspect_custom"; // number (w/h) or "w:h" for the custom option
@@ -192,7 +195,7 @@ public class LauncherActivity extends Activity {
         } else {
             buildUi();
         }
-        if (BuildConfig.GR_BOOTSTRAP && availableUpdate == null) checkForRelease(false);
+        if (CHECK_RELEASE_UPDATES && availableUpdate == null) checkForRelease(false);
     }
 
     @Override
@@ -201,7 +204,7 @@ public class LauncherActivity extends Activity {
         currentLauncher = new WeakReference<>(this);
         refreshPendingWork();
         if (isFinishing()) return;
-        if (BuildConfig.GR_BOOTSTRAP) refreshUpdateUi();
+        if (CHECK_RELEASE_UPDATES) refreshUpdateUi();
         refreshSaveTransferUi();
     }
 
@@ -305,7 +308,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void addUpdateButton(LinearLayout col) {
-        if (!BuildConfig.GR_BOOTSTRAP) return;
+        if (!CHECK_RELEASE_UPDATES) return;
         updateButton = actionButton(col, "Check for updates", false, this::onUpdateClick);
         renderUpdateButton();
     }
@@ -858,7 +861,7 @@ public class LauncherActivity extends Activity {
 
         col = settingsPanel(pages);
         LinearLayout app = col;
-        if (BuildConfig.GR_BOOTSTRAP) {
+        if (CHECK_RELEASE_UPDATES) {
             LinearLayout updates = card(app);
             updates.addView(section("Updates"));
             addUpdateButton(updates);
@@ -878,9 +881,21 @@ public class LauncherActivity extends Activity {
         actionButton(col, getString(R.string.performance_overlay), false, () ->
                 PerformanceOverlay.choose(this, prefs, mode -> overlayStatus.setText(mode.label(this))));
         col.addView(overlayStatus);
-        hint(col, "All visible modes record the same performance CSV.");
+        hint(col, "Minimal shows FPS only. Medium and Full record a CSV with the default capture setting.");
         col.addView(toggle("Detailed performance logging", P_PERF, false));
-        hint(col, "Records GPU profiling details in a larger log. Leave off for normal play.");
+        hint(col, "Records extra display and virtual vblank logs. Leave off for normal play.");
+        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
+            LinearLayout diagnostics = col;
+            TextView experiment = label(rendererExperiment().label, 13, dim);
+            actionButton(diagnostics, "Renderer experiment (restart)", false, () -> chooseRendererExperiment(experiment));
+            diagnostics.addView(experiment);
+            TextView capture = label(PerformanceCapture.read(prefs).label(this), 13, dim);
+            actionButton(diagnostics, getString(R.string.mali_capture_title), false, () ->
+                    PerformanceCapture.choose(this, prefs, mode -> capture.setText(mode.label(this))));
+            diagnostics.addView(capture);
+            diagnostics.addView(toggle("Extra renderer counters (restart)", P_MALI_EXTRA_COUNTERS, false));
+            hint(diagnostics, "Change one setting per run. Turn off extra counters for timing comparisons.");
+        }
 
         TextView help = label("Tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
         help.setPadding(0, dp(16), 0, 0);
@@ -1196,6 +1211,49 @@ public class LauncherActivity extends Activity {
         super.onDestroy();
     }
 
+    private enum RendererExperiment {
+        DEFAULT("default", "Default", ""),
+        UNBATCHED("unbatched", "Unbatched scene submits", "GXM_BATCH_SUBMIT=0\n"),
+        FIFO("fifo", "FIFO present", "GXM_PRESENT_MODE=fifo\n"),
+        VISIBLE("visible", "Force visibility results to visible", "GXM_VIS_FORCE=1\n"),
+        DEPTH_COPY("depth_copy", "Copy depth textures", "GXM_DEPTH_COPY=1\n"),
+        SYNC_PIPELINES("sync_pipelines", "Synchronous pipeline compilation", "GXM_ASYNC_PIPELINES=0\n"),
+        FULL_RENDER_AREA("full_render_area", "Full render area", "GXM_RENDER_AREA=0\n"),
+        NO_ADPF("no_adpf", "Disable ADPF", "GR_HINT=0\n");
+
+        final String id, label, setting;
+
+        RendererExperiment(String id, String label, String setting) {
+            this.id = id;
+            this.label = label;
+            this.setting = setting;
+        }
+    }
+
+    private RendererExperiment rendererExperiment() {
+        String saved = prefs.getString(P_MALI_EXPERIMENT, "default");
+        for (RendererExperiment experiment : RendererExperiment.values()) {
+            if (experiment.id.equals(saved)) return experiment;
+        }
+        return RendererExperiment.DEFAULT;
+    }
+
+    private void chooseRendererExperiment(TextView status) {
+        RendererExperiment[] options = RendererExperiment.values();
+        String[] labels = new String[options.length];
+        for (RendererExperiment option : options) labels[option.ordinal()] = option.label;
+        new AlertDialog.Builder(this)
+                .setTitle("Renderer experiment (restart)")
+                .setSingleChoiceItems(labels, rendererExperiment().ordinal(), (dialog, which) -> {
+                    RendererExperiment next = options[which];
+                    prefs.edit().putString(P_MALI_EXPERIMENT, next.id).apply();
+                    status.setText(next.label);
+                    dialog.dismiss();
+                })
+                .setNegativeButton(R.string.menu_cancel, null)
+                .show();
+    }
+
     private void writeSettingsFile() {
         File dir = getExternalFilesDir(null);
         if (dir == null) {
@@ -1215,6 +1273,10 @@ public class LauncherActivity extends Activity {
         sb.append("GR_FRAMERATE=").append(selectedFrameRate()).append('\n');
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
+        }
+        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
+            sb.append(rendererExperiment().setting);
+            if (prefs.getBoolean(P_MALI_EXTRA_COUNTERS, false)) sb.append("GXM_MALI_DIAG=1\n");
         }
         try (FileWriter w = new FileWriter(new File(dir, "gr_settings.txt"))) {
             w.write(sb.toString());

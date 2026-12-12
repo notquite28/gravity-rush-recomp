@@ -102,10 +102,11 @@ bool env_flag(const char *n, bool def) { const char *e = getenv(n); return e ? a
 struct UbStat { std::atomic<uint64_t> n{0}, miss{0}, bytes{0}, mbytes{0}; }; UbStat g_ubs[2][8]; bool g_ubstat = getenv("GXM_UBSTAT") != nullptr;
 bool g_color_load = true, g_skip_missing = true; int g_trace = 0;
 bool g_vislog = getenv("GXM_VISLOG") != nullptr;   /* debug: log every occlusion query (state at begin, result at completion) */
-bool g_visforce = getenv("GXM_VIS_FORCE") != nullptr;   /* debug: every visibility test reports visible */
+bool g_visforce = false;   /* debug: every visibility test reports visible */
 int g_vis_hold = getenv("GXM_VIS_HOLD") ? atoi(getenv("GXM_VIS_HOLD")) : 2;   /* visibility results: zero results are held back as visible for this many consecutive cycles after the last visible one (0 = off) */
 bool g_no_ub_extent = getenv("GXM_NO_UB_EXTENT") != nullptr;   /* debug: ignore the shader JSON used_words (compare/copy the full declared container) */
-bool g_depth_direct = !getenv("GXM_DEPTH_COPY");   /* GXM_DEPTH_COPY=1: old path, copy depth textures through the ring */
+bool g_depth_direct = true;   /* GXM_DEPTH_COPY: copy depth textures through the ring */
+bool g_hazard_tracking = false;
 int g_ub_late = 0;   /* GXM_UB_LATE=1: count uniform buffers whose guest memory changed between the draw and the end of the pass; =2: also re-upload them (GPU-time read, as on the Vita) */
 bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sampling split only cover the rectangle of the draw that caused it (cheaper load/store on tilers) */
 #define TRACE(...) do { if (g_trace) rt_log(RT_LOG_INFO, "GXMT: " __VA_ARGS__); } while (0)
@@ -115,10 +116,16 @@ bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sam
 /* ================================================================================================ */
 /* hooks used by gxm_vk_core.cpp                                                                     */
 void vkd_init() {
+    g_visforce = getenv("GXM_VIS_FORCE") != nullptr;
+    g_depth_direct = getenv("GXM_DEPTH_COPY") == nullptr;
+    g_hazard_tracking = getenv("GXM_HAZARD_TRACKING") != nullptr;
     g_color_load = env_flag("GXM_COLOR_LOAD", true);
     g_render_area = env_flag("GXM_RENDER_AREA", false); g_ub_late = getenv("GXM_UB_LATE") ? atoi(getenv("GXM_UB_LATE")) : 0;
     { const char *e = getenv("GXM_ASYNC_PIPELINES"); g_pipe_async_mode = e ? atoi(e) : -1; g_pipe_async = g_pipe_async_mode == 1; }
     g_skip_missing = env_flag("GXM_SKIP_MISSING", true); g_trace = getenv("GXM_TRACE") ? atoi(getenv("GXM_TRACE")) : 0;
+    GXM_LOGI("renderer boot options: GXM_VIS_FORCE=%d GXM_DEPTH_COPY=%d GXM_HAZARD_TRACKING=%d GXM_ASYNC_PIPELINES=%s GXM_RENDER_AREA=%d",
+        (int)g_visforce, (int)!g_depth_direct, (int)g_hazard_tracking,
+        g_pipe_async_mode < 0 ? "auto" : g_pipe_async ? "1" : "0", (int)g_render_area);
 }
 void vkd_retire_to_slot(int slot, VkImage img, VkImageView v0, VkImageView v1, const Alloc &mem, VkBuffer buf, VkFramebuffer fb) {
     RetireItem it{}; it.img = img; it.v0 = v0; it.v1 = v1; it.mem = mem; it.buf = buf; it.fb = fb; s_retire[slot].push_back(it);
@@ -172,23 +179,55 @@ static void do_writeback(const WbJob &j) {
 }
 void vkd_complete_rec(SubmitRec &rec) {
     for (auto &s : rec.subs) vkd_complete_rec(s);
-    { uint64_t t0 = rt_time_us(); for (auto &j : rec.wb) {
-        do_writeback(j);
-        if (j.rw && getenv("GXM_EXPO_DBG")) {   /* luma of the guest rect exactly as FUN_8115e4a4 computes it: rows 256..352, cols 512..544 */
-            static int n; if ((n++ % 120) == 0) { for (uint32_t ry0 : { 256u, 272u, 320u }) { uint64_t sum = 0; uint32_t mx = 0;
-                for (uint32_t y = ry0; y < ry0 + 16; y++) for (uint32_t x = 512; x < 544; x++) { uint32_t v; memcpy(&v, g_gmem + j.addr + (uint64_t)y * j.vstride * 4 + x * 4, 4); uint32_t l = (v & 0x3ff) * 0x72 + ((v & 0x3fffffff) >> 20) * 299 + ((v & 0xfffff) >> 10) * 0x24b; sum += l; mx = std::max(mx, l); }
-                rt_log(RT_LOG_INFO, "GXM: expo luma rows %u..%u: avg %.4f max %.4f", ry0, ry0 + 16, sum / 512.0 / 1.023e6, mx / 1.023e6); } } }
-    } g_prof.wb_us += rt_time_us() - t0; }
+    if (!rec.wb.empty()) {
+        const uint64_t t0 = rt_time_us();
+        for (auto &j : rec.wb) {
+            do_writeback(j);
+            if (j.rw && getenv("GXM_EXPO_DBG")) {   /* luma of the guest rect exactly as FUN_8115e4a4 computes it: rows 256..352, cols 512..544 */
+                static int n; if ((n++ % 120) == 0) { for (uint32_t ry0 : { 256u, 272u, 320u }) { uint64_t sum = 0; uint32_t mx = 0;
+                    for (uint32_t y = ry0; y < ry0 + 16; y++) for (uint32_t x = 512; x < 544; x++) { uint32_t v; memcpy(&v, g_gmem + j.addr + (uint64_t)y * j.vstride * 4 + x * 4, 4); uint32_t l = (v & 0x3ff) * 0x72 + ((v & 0x3fffffff) >> 20) * 299 + ((v & 0xfffff) >> 10) * 0x24b; sum += l; mx = std::max(mx, l); }
+                    rt_log(RT_LOG_INFO, "GXM: expo luma rows %u..%u: avg %.4f max %.4f", ry0, ry0 + 16, sum / 512.0 / 1.023e6, mx / 1.023e6); } } }
+        }
+        g_prof.wb_us.fetch_add(rt_time_us() - t0, std::memory_order_relaxed);
+    }
     if (rec.vis.empty() || rec.vis_slot < 0 || !rec.vis_buf) return;
     VkQueryPool qp = V.slots[rec.vis_slot].qpool;
-    /* one batched vkGetQueryPoolResults for the whole scene's query range (was one driver call per query: thousands per second) */
+    /* One driver call for the query range. Do not wait for holes in that range. */
     uint32_t qlo = ~0u, qhi = 0; for (auto &v : rec.vis) if (v.q != ~0u) { qlo = std::min(qlo, v.q); qhi = std::max(qhi, v.q); }
-    static thread_local std::vector<uint32_t> qres; bool qok = false;
-    if (qlo != ~0u && qhi < QUERY_MAX) { qres.assign(qhi - qlo + 1, 1); { /* no WAIT: the scene fence has signalled, so every query that was ended is available; one that was never ended (skipped draw inside the range) stays at its preset 1 = visible instead of blocking the completion thread */ VkResult qr = vkGetQueryPoolResults(V.dev, qp, qlo, qhi - qlo + 1, qres.size() * 4, qres.data(), 4, 0); qok = qr == VK_SUCCESS || qr == VK_NOT_READY; } }
+    static thread_local std::vector<uint32_t> qres;
+    const bool diag = V.mali_diag;
+    const size_t words = diag ? 2 : 1;
+    const size_t stride = words * sizeof(uint32_t);
+    bool qok = false;
+    if (qlo != ~0u && qhi < QUERY_MAX) {
+        const uint32_t count = qhi - qlo + 1;
+        if (diag) {
+            if (qres.size() < count * words) qres.resize(count * words);
+        } else {
+            qres.assign(count, 1);  /* unavailable results are left untouched by Vulkan 1.1 */
+        }
+        const uint64_t start = diag ? rt_time_us() : 0;
+        const VkResult qr = vkGetQueryPoolResults(V.dev, qp, qlo, count, count * stride, qres.data(), stride,
+            diag ? VK_QUERY_RESULT_WITH_AVAILABILITY_BIT : 0);
+        qok = qr == VK_SUCCESS || qr == VK_NOT_READY;
+        if (diag) {
+            g_prof.mali.vis_read_us.fetch_add(rt_time_us() - start, std::memory_order_relaxed);
+            if (!qok) {
+                g_prof.mali.vis_read_failures.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                uint64_t unavailable = 0;
+                for (size_t i = 1; i < count * words; i += words) unavailable += qres[i] == 0;
+                if (unavailable) g_prof.mali.vis_unavailable.fetch_add(unavailable, std::memory_order_relaxed);
+            }
+        }
+    }
     static const int hold_n = getenv("GXM_VIS_HOLD") ? g_vis_hold : g_vis_hold * ((getenv("GR_FRAMERATE") ? atoi(getenv("GR_FRAMERATE")) : 0) >= 90 ? 4 : 1);   /* default hold is counted in cycles: scale with the frame rate (2 cycles = 33 ms at 60 fps; 120 fps needs 4 for the same time) */
     for (auto &v : rec.vis) {
         uint32_t r = 1;
-        if (v.q != ~0u && qok) r = qres[v.q - qlo];
+        if (v.q != ~0u && qok) {
+            const size_t i = (v.q - qlo) * words;
+            if (!diag || qres[i + 1]) r = qres[i];
+        }
         if (g_visforce) r = 1;
         if (hold_n > 0 && v.idx < 8192 && !v.cont) {   /* temporal hysteresis: a test that flips to 0 for a cycle or two (camera edge, result latency) keeps reporting visible; hiding is delayed, showing never is */
             static std::unordered_map<uint32_t, std::vector<uint8_t>> hold; static thread_local uint32_t hb = ~0u; static thread_local std::vector<uint8_t> *hp = nullptr; if (hb != rec.vis_buf || !hp) { hp = &hold[rec.vis_buf]; if (hp->empty()) hp->assign(8192, 0); hb = rec.vis_buf; } auto &h = *hp;
@@ -579,6 +618,10 @@ void vk_midscene_flush(Ctx &c, const Notif &vn) {
 
 static void split_scene(const Scene::Rc *area = nullptr) {
     g_prof.split++;
+    if (V.mali_diag && S.dep) {
+        g_prof.mali.split_depth.fetch_add(1, std::memory_order_relaxed);
+        if (!S.dstore) g_prof.mali.split_depth_discard.fetch_add(1, std::memory_order_relaxed);
+    }
     GXM_LOGD("scene split");
     end_pass_and_submit({}, false);
     S.col->valid = true; if (S.dep) S.dep->valid = true;
@@ -762,6 +805,7 @@ static VkImageView get_depth_tap(RImg *r, int which, uint32_t swz, VkImageLayout
         uint64_t off; uint8_t *p = vkc_ring_alloc((uint64_t)r->w * r->h * bpp, 16, &off);
         if (!p) return VK_NULL_HANDLE;
         tp.scene = S.scene_id; g_prof.tap_n++; g_prof.tap_kb += (uint64_t)r->w * r->h * bpp / 1024;
+        if (V.mali_diag) g_prof.mali.tap_copies[which].fetch_add(1, std::memory_order_relaxed);
         const VkImageAspectFlags all = VK_IMAGE_ASPECT_DEPTH_BIT | (r->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0), one = which ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
         const VkAccessFlags aw = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         VkImageMemoryBarrier b[2];
@@ -987,7 +1031,10 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
     if (g_pipe_async || !s_pending.empty()) {   /* collect pipelines finished by the worker thread */
         std::vector<PipeJob *> done; { std::lock_guard<std::mutex> lk(s_pj_mu); done.swap(s_pj_ready); }
         for (PipeJob *j : done) { s_pipes[j->key] = j->result; s_pending.erase(j->key); g_prof.pipes++; V.pipe_count++; delete j; }
-        if (s_pending.count(k)) return VK_NULL_HANDLE;
+        if (s_pending.count(k)) {
+            if (V.mali_diag) g_prof.mali.async_skipped.fetch_add(1, std::memory_order_relaxed);
+            return VK_NULL_HANDLE;
+        }
     }
     static PipeKey s_lastk; static VkPipeline s_lastp = VK_NULL_HANDLE;   /* consecutive draws often share the whole pipeline state: one 80-byte compare instead of hash + map lookup */
     if (s_lastp && memcmp(&s_lastk, &k, sizeof k) == 0) return s_lastp;
@@ -1043,6 +1090,7 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch) {
                 std::lock_guard<std::mutex> lk(s_pj_mu); s_pj_ready.push_back(j);
             } }); }
         s_pj_cv.notify_one();
+        if (V.mali_diag) g_prof.mali.async_skipped.fetch_add(1, std::memory_order_relaxed);
         return VK_NULL_HANDLE;
     }
     VkPipeline p = VK_NULL_HANDLE;
@@ -1358,9 +1406,8 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
     {   /* a draw sampling a region of the surface it renders into: flush the pass only if that region was already written in this pass
          * (the Vita read tile memory); otherwise the region can be copied out from the previous state at the start of this slot */
         bool hazard = false, selfsample = false;
-        static const bool track0 = getenv("GXM_HAZARD_TRACKING") != nullptr;
         const uint64_t sgen = (g_rt_gen << 20) ^ (V.frame >> 5);   /* same validity as the find_rt cache */
-        auto &sm = c.smemo; const bool smemo_ok = !track0 && sm.vp == vprog && sm.fp == fprog && sm.col == S.col && sm.fp_on == fp_on && sm.gen == sgen && sm.tgen == c.tex_gen;
+        auto &sm = c.smemo; const bool smemo_ok = !g_hazard_tracking && sm.vp == vprog && sm.fp == fprog && sm.col == S.col && sm.fp_on == fp_on && sm.gen == sgen && sm.tgen == c.tex_gen;
         if (smemo_ok) selfsample = sm.self;
         for (int i = 0; i < 16 && !hazard && !smemo_ok; i++) {
             for (int st = 0; st < 2 && !hazard; st++) {
@@ -1372,10 +1419,9 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
                 for (auto &w : S.written) if (w.x0 < rx1 && rx0 < w.x1 && w.y0 < ry1 && ry0 < w.y1) { hazard = true; break; }
             }
         }
-        if (!smemo_ok && !track0) { sm.vp = vprog; sm.fp = fprog; sm.col = S.col; sm.fp_on = fp_on; sm.gen = sgen; sm.tgen = c.tex_gen; sm.self = selfsample; }
+        if (!smemo_ok && !g_hazard_tracking) { sm.vp = vprog; sm.fp = fprog; sm.col = S.col; sm.fp_on = fp_on; sm.gen = sgen; sm.tgen = c.tex_gen; sm.self = selfsample; }
         /* region-overlap tracking (skip the split when the sampled region was not written in this pass) is experimental: it coincided with hangs, so it is opt-in */
-        static const bool track = getenv("GXM_HAZARD_TRACKING") != nullptr;
-        if ((track && hazard) || (!track && S.pass_draws > 0 && selfsample)) { Scene::Rc dr = draw_rect(c, xm); g_prof.split_self++; split_scene(&dr); }
+        if (g_hazard_tracking ? hazard : S.pass_draws > 0 && selfsample) { Scene::Rc dr = draw_rect(c, xm); g_prof.split_self++; split_scene(&dr); }
         else if (!S.area_full) {   /* pass limited to a sub-rectangle: a draw outside it needs a full-target pass */
             Scene::Rc dr = draw_rect(c, xm);
             if (dr.x0 < S.area.x0 || dr.y0 < S.area.y0 || dr.x1 > S.area.x1 || dr.y1 > S.area.y1) { g_prof.split_area++; split_scene(); }

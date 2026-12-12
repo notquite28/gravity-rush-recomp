@@ -1,5 +1,6 @@
 #include "platform.h"
 #include "gr_log.h"
+#include "gr_pacing_window.h"
 
 #ifdef GR_HAVE_ADRENOTOOLS
 #include <adrenotools/driver.h>
@@ -294,12 +295,11 @@ bool     g_vk_l2 = false, g_vk_r2 = false; /* virtual L2 / R2 (PS4-remaster trig
 float    g_vstick[4] = {0, 0, 0, 0};       /* virtual left x,y / right x,y in -1..1 */
 bool     g_vstick_on[2] = {false, false};
 std::atomic<uint64_t> g_present_count{0};   /* accepted vkQueuePresentKHR calls (FPS overlay + perf log) */
-constexpr unsigned kPacingSamples = 1024; // Matches FramePacing.SAMPLE_CAPACITY; 5 s at 120 fps plus scheduling slack.
 std::mutex g_pacing_lock;
 std::atomic<uint64_t> g_pacing_generation{0};
-jlong g_pacing_us[kPacingSamples];
-unsigned g_pacing_next = 0, g_pacing_count = 0;
-uint64_t g_pacing_last_us = 0;
+uint64_t g_pacing_next_generation = 0, g_pacing_gpu_generation = 0; // g_pacing_lock
+GrPacingWindow g_pacing;
+bool g_mali_diag = false;
 
 /* Physical trigger state (key events and/or analog axes). Vita L / R shoulders = Android L1 / R1. */
 bool g_key_l2 = false, g_key_r2 = false, g_axis_l2 = false, g_axis_r2 = false;
@@ -755,6 +755,8 @@ void gr_platform_init(struct android_app *app, int sensor_looper_id) {
     if (!g_driver_spec.id.empty()) unsetenv("GXM_OWN_LOADER");
 #endif
     /* tester-trial defaults (gr_settings.txt / gr_env.txt above win) */
+    const char *mali_diag = getenv("GXM_MALI_DIAG");
+    g_mali_diag = mali_diag && strcmp(mali_diag, "1") == 0;
     setenv("GXM_RENDER_AREA", "1", 0);
     g_stick_mult = std::clamp(env_float("GR_STICK_MULT", 1.4f), 0.5f, 3.0f);
     g_ps4_controls = env_int("GR_PS4_CONTROLS", 1) != 0;
@@ -1411,25 +1413,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL wrap_surface_caps(VkPhysicalDevice pd, VkS
 static PFN_vkQueuePresentKHR g_real_present = nullptr;
 static PFN_vkGetDeviceProcAddr g_real_gdpa = nullptr;
 static volatile int g_subopt_count = 0;
+extern "C" void gxm_mali_note_suppressed_suboptimal();
 static VKAPI_ATTR VkResult VKAPI_CALL wrap_queue_present(VkQueue q, const VkPresentInfoKHR *pi) {
     VkResult r = g_real_present(q, pi);
     if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
         g_present_count.fetch_add(1, std::memory_order_relaxed);
-        if (g_pacing_generation.load(std::memory_order_relaxed)) {
+        const uint64_t capture = g_pacing_generation.load(std::memory_order_relaxed);
+        if (capture) {
             std::lock_guard<std::mutex> lock(g_pacing_lock);
-            if (g_pacing_generation.load(std::memory_order_relaxed)) {
-                const uint64_t now = now_us();
-                if (g_pacing_last_us && now > g_pacing_last_us) {
-                    g_pacing_us[g_pacing_next] = static_cast<jlong>(now - g_pacing_last_us);
-                    g_pacing_next = (g_pacing_next + 1) % kPacingSamples;
-                    g_pacing_count = std::min(g_pacing_count + 1, kPacingSamples);
-                }
-                g_pacing_last_us = now;
-            }
+            if (g_pacing_generation.load(std::memory_order_relaxed) == capture) g_pacing.note(now_us());
         }
     }
     gr_hint_frame();
     if (r == VK_SUBOPTIMAL_KHR) {
+        if (g_mali_diag) gxm_mali_note_suppressed_suboptimal();
         if (g_subopt_count++ == 0) gr_log(GR_LOG_INFO, "vkQueuePresentKHR: SUBOPTIMAL (display rotation handled by the compositor), suppressed");
         return VK_SUCCESS;
     }
@@ -1810,46 +1807,85 @@ extern "C" bool gxm_gpu_timing_take_ns(uint64_t generation, int64_t *span_ns, in
 extern "C" int gxm_gpu_timing_status();
 extern "C" const char *gxm_gpu_driver_name();
 
+static jlong begin_performance_capture(bool timestamps) {
+    std::lock_guard<std::mutex> lock(g_pacing_lock);
+    if (timestamps) g_pacing_gpu_generation = gxm_gpu_timing_begin();
+    else if (g_pacing_gpu_generation) {
+        gxm_gpu_timing_end(g_pacing_gpu_generation);
+        g_pacing_gpu_generation = 0;
+    }
+    g_pacing.reset();
+    g_pacing_generation.store(++g_pacing_next_generation, std::memory_order_relaxed);
+    return static_cast<jlong>(g_pacing_next_generation);
+}
+
+static void end_performance_capture(uint64_t generation) {
+    std::lock_guard<std::mutex> lock(g_pacing_lock);
+    if (!generation || g_pacing_generation.load(std::memory_order_relaxed) != generation) return;
+    g_pacing_generation.store(0, std::memory_order_relaxed);
+    g_pacing.reset();
+    if (g_pacing_gpu_generation) {
+        gxm_gpu_timing_end(g_pacing_gpu_generation);
+        g_pacing_gpu_generation = 0;
+    }
+}
+
+static jint take_performance_capture(JNIEnv *env, uint64_t generation, jlongArray gpu,
+                                     jlongArray intervals, bool reject_partial) {
+    const auto capacity = static_cast<unsigned>(env->GetArrayLength(intervals));
+    jlong copy[GrPacingWindow::CAPACITY];
+    int count = reject_partial ? -1 : 0;
+    uint64_t gpu_generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_pacing_lock);
+        if (generation && g_pacing_generation.load(std::memory_order_relaxed) == generation) {
+            count = g_pacing.drain(copy, capacity, reject_partial);
+            gpu_generation = g_pacing_gpu_generation;
+        }
+    }
+    // Keep JNI array copies and GPU timing's mutex off the present-side lock.
+    int64_t span = -1, covered = -1;
+    int status = 0;
+    if (gpu_generation) {
+        gxm_gpu_timing_take_ns(gpu_generation, &span, &covered);
+        status = gxm_gpu_timing_status();
+    }
+    jlong sample[] = {status, span, covered};
+    env->SetLongArrayRegion(gpu, 0, 3, sample);
+    if (count > 0) env->SetLongArrayRegion(intervals, 0, count, copy);
+    return count;
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_gravityport_app_MainActivity_nativeBeginGpuTiming(JNIEnv *, jobject) {
-    const uint64_t generation = gxm_gpu_timing_begin();
-    std::lock_guard<std::mutex> lock(g_pacing_lock);
-    g_pacing_count = g_pacing_next = 0;
-    g_pacing_last_us = 0;
-    g_pacing_generation.store(generation, std::memory_order_relaxed);
-    return static_cast<jlong>(generation);
+    return begin_performance_capture(true);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_gravityport_app_MainActivity_nativeEndGpuTiming(JNIEnv *, jobject, jlong generation) {
-    gxm_gpu_timing_end(static_cast<uint64_t>(generation));
-    std::lock_guard<std::mutex> lock(g_pacing_lock);
-    if (g_pacing_generation.load(std::memory_order_relaxed) == static_cast<uint64_t>(generation))
-        g_pacing_generation.store(0, std::memory_order_relaxed);
+    end_performance_capture(generation);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_gravityport_app_MainActivity_nativeTakeGraphicsSample(JNIEnv *env, jobject, jlong generation,
                                                                jlongArray gpu, jlongArray intervals) {
-    int64_t span = -1, covered = -1;
-    gxm_gpu_timing_take_ns(static_cast<uint64_t>(generation), &span, &covered);
-    jlong sample[] = {gxm_gpu_timing_status(), span, covered};
-    env->SetLongArrayRegion(gpu, 0, 3, sample);
-    jlong copy[kPacingSamples];
-    unsigned count = 0;
-    {
-        std::lock_guard<std::mutex> lock(g_pacing_lock);
-        if (g_pacing_generation.load(std::memory_order_relaxed) == static_cast<uint64_t>(generation)) {
-            count = std::min(g_pacing_count, static_cast<unsigned>(env->GetArrayLength(intervals)));
-            const unsigned first = (g_pacing_next + kPacingSamples - count) % kPacingSamples;
-            const unsigned head = std::min(count, kPacingSamples - first);
-            std::copy_n(g_pacing_us + first, head, copy);
-            std::copy_n(g_pacing_us, count - head, copy + head);
-            g_pacing_count = 0;
-        }
-    }
-    if (count) env->SetLongArrayRegion(intervals, 0, count, copy);
-    return static_cast<jint>(count);
+    return take_performance_capture(env, generation, gpu, intervals, false);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_gravityport_app_MainActivity_nativeBeginPerformanceCapture(JNIEnv *, jobject, jboolean timestamps) {
+    return begin_performance_capture(timestamps);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_gravityport_app_MainActivity_nativeEndPerformanceCapture(JNIEnv *, jobject, jlong generation) {
+    end_performance_capture(generation);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_gravityport_app_MainActivity_nativeTakePerformanceCapture(JNIEnv *env, jobject, jlong generation,
+                                                                   jlongArray gpu, jlongArray intervals) {
+    return take_performance_capture(env, generation, gpu, intervals, true);
 }
 
 extern "C" JNIEXPORT jstring JNICALL

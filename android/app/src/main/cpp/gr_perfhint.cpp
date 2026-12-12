@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <string>
+#include <utility>
 #include <vector>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -42,8 +43,9 @@ pthread_mutex_t g_sess_lock = PTHREAD_MUTEX_INITIALIZER;
 std::atomic<int64_t> g_target_ns{33333333};
 std::atomic<uint64_t> g_last_present_ns{0};
 std::atomic<bool> g_enabled{false};
-std::vector<int> g_session_tids;
+std::vector<int32_t> g_session_tids;
 std::atomic<int> g_reports{0};
+bool g_mali_diag = false;
 
 uint64_t mono_ns() { timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
 
@@ -104,20 +106,35 @@ void log_placement(const std::vector<Tk> &ts) {
 }
 
 void rebuild_session(const std::vector<Tk> &ts) {
-    std::vector<int> tids;
+    std::vector<int32_t> tids;
     for (auto &t : ts) if (is_hot(t.name)) tids.push_back(t.tid);
     if (tids == g_session_tids || tids.empty()) return;
-    std::vector<int32_t> a(tids.begin(), tids.end());
-    APerformanceHintSession *ns = p_create(g_mgr, a.data(), a.size(), g_target_ns.load());
-    if (!ns) { gr_log(GR_LOG_WARN, "ADPF: APerformanceHint_createSession failed for %zu threads", a.size()); g_session_tids = tids; return; }
+    const size_t count = tids.size();
+    APerformanceHintSession *ns = p_create(g_mgr, tids.data(), count, g_target_ns.load());
+    if (!ns) {
+        static bool logged_candidates = false;
+        if (g_mali_diag && !logged_candidates) {
+            logged_candidates = true;
+            for (const auto &t : ts) {
+                if (!is_hot(t.name)) continue;
+                char path[64];
+                snprintf(path, sizeof path, "/proc/self/task/%d", t.tid);
+                gr_log(GR_LOG_WARN, "ADPF: candidate %s tid=%d in_task_dir=%s", t.name, t.tid,
+                    access(path, F_OK) == 0 ? "yes" : "no");
+            }
+        }
+        gr_log(GR_LOG_WARN, "ADPF: APerformanceHint_createSession failed for %zu threads", count);
+        g_session_tids = std::move(tids);
+        return;
+    }
     pthread_mutex_lock(&g_sess_lock);
     APerformanceHintSession *old = g_sess; g_sess = ns;
     pthread_mutex_unlock(&g_sess_lock);
     if (old) p_close(old);
-    g_session_tids = tids;
+    g_session_tids = std::move(tids);
     std::string names;
     for (auto &t : ts) if (is_hot(t.name)) { char b[48]; snprintf(b, sizeof b, " %s[%d]", t.name, t.tid); names += b; }
-    gr_log(GR_LOG_INFO, "ADPF: hint session over %zu threads, target %.2f ms:%s", a.size(), g_target_ns.load() / 1e6, names.c_str());
+    gr_log(GR_LOG_INFO, "ADPF: hint session over %zu threads, target %.2f ms:%s", count, g_target_ns.load() / 1e6, names.c_str());
 }
 
 /* ---- GPU counters (Adreno kgsl sysfs, then generic devfreq) ---- */
@@ -161,6 +178,8 @@ long gr_gpu_busy_pct(void) {
 void gr_hint_start(void) {
     const char *off = getenv("GR_HINT");
     if (off && !atoi(off)) { gr_log(GR_LOG_INFO, "ADPF: disabled (GR_HINT=0)"); return; }
+    const char *diag = getenv("GXM_MALI_DIAG");
+    g_mali_diag = diag && !strcmp(diag, "1");
     int fps = getenv("GR_FRAMERATE") ? atoi(getenv("GR_FRAMERATE")) : 30;
     if (fps < 20 || fps > 240) fps = 30;
     g_target_ns = 1000000000ll / fps;

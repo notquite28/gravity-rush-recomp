@@ -75,9 +75,12 @@ struct Slot {
     bool pending = false;              /* ended but not yet submitted (batched into the next submit of the scene) */
 };
 
+constexpr int PRESENT_CB_COUNT = 4;
 struct Swapchain {
     VkSwapchainKHR sc = VK_NULL_HANDLE; VkFormat fmt = VK_FORMAT_UNDEFINED; VkExtent2D ext{}; std::vector<VkImage> imgs;
-    std::vector<VkSemaphore> render_done; std::vector<VkSemaphore> acquire_sem; uint32_t acq_idx = 0; int surf_gen = -1; bool pre_identity = false; VkExtent2D want_ext{};
+    std::vector<VkSemaphore> render_done; VkSemaphore acquire_sem[PRESENT_CB_COUNT]{};
+    int surf_gen = -1; bool pre_identity = false; VkExtent2D want_ext{};
+    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
 };
 
 struct VkS {
@@ -85,6 +88,7 @@ struct VkS {
     VkSurfaceKHR surf = VK_NULL_HANDLE; VkPhysicalDeviceProperties props{}; VkPhysicalDeviceMemoryProperties mem{};
     VkPhysicalDeviceFeatures feats{}; bool have_clip_distance = false, have_fill_nonsolid = false, have_mirror_clamp = false, have_fmt_list = false;
     bool headless = false;
+    bool mali_diag = false;           /* boot option, set before renderer threads start */
     int fbf_mode = 2;                 /* framebuffer fetch path: 1 = rasterization-order attachment access, 2 = self-dependency + by-region barrier */
     std::mutex queue_mu;
     /* ring */
@@ -106,7 +110,7 @@ struct VkS {
     std::thread comp_thread; std::atomic<bool> quit{false};
     /* present */
     Swapchain sc; std::mutex pres_mu;
-    VkCommandPool pres_pool = VK_NULL_HANDLE; VkCommandBuffer pres_cb[4]; uint64_t pres_cb_serial[4] = {0, 0, 0, 0}; int pres_cb_next = 0;
+    VkCommandPool pres_pool = VK_NULL_HANDLE; VkCommandBuffer pres_cb[PRESENT_CB_COUNT]; uint64_t pres_cb_serial[PRESENT_CB_COUNT]{}; int pres_cb_next = 0;
     uint64_t epoch = 1; uint64_t frame = 0;
     float scale = 2.0f;
     /* images / textures / misc registries (render thread only unless noted) */
@@ -125,7 +129,26 @@ uint32_t vkc_wide_full_w();                     /* host width of a widened (or, 
 static inline bool vkc_aspect_narrow() { return g_wide_aspect > 0.0f && g_wide_aspect < 1.74f; }   /* GR_ASPECT narrower than 16:9 (e.g. 4:3): HUD is scaled down uniformly to fit the width */
 extern thread_local int g_cur_slot;      /* slot being recorded by this thread (-1 = none): every guest thread that renders owns its own scene + slot */
 extern std::recursive_mutex g_be_mu;   /* backend caches (textures, pipelines, render targets, ring head) are shared: held during every scene/draw call */
-struct GxmProf { std::atomic<uint64_t> pipe_us{0}, pipes{0}, tex_us{0}, texs{0}, hash_us{0}, sync_us{0}, slot_us{0}, ring_us{0}, draws{0}, scenes{0}, split{0}, wb_us{0}, acq_us{0}, pcbwait_us{0}, presq_us{0}, draw_us{0}, begin_us{0}, end_us{0}, setl_us{0}, ucp_us{0}, desc_us{0}, tex_bind_us{0}, s_idx{0}, pre_us{0}, s_ubvb{0}, s_pipe{0}, s_rec{0}, vis_q{0}, vis_over{0}, vis_zero{0}, vis_total{0}, split_self{0}, split_fbf{0}, split_ring{0}, split_area{0}, area_passes{0}, tap_n{0}, tap_kb{0}, crop_n{0}, crop_kb{0}, ub_checked{0}, ub_late{0}, ub_late_def{0}, tap_direct{0}, submits{0}, merged{0}, ub_bytes{0}; };
+struct GxmProf {
+    std::atomic<uint64_t> pipe_us{0}, pipes{0}, tex_us{0}, texs{0}, hash_us{0}, sync_us{0}, slot_us{0}, ring_us{0}, draws{0}, scenes{0}, split{0}, wb_us{0}, acq_us{0}, pcbwait_us{0}, presq_us{0}, draw_us{0}, begin_us{0}, end_us{0}, setl_us{0}, ucp_us{0}, desc_us{0}, tex_bind_us{0}, s_idx{0}, pre_us{0}, s_ubvb{0}, s_pipe{0}, s_rec{0}, vis_q{0}, vis_over{0}, vis_zero{0}, vis_total{0}, split_self{0}, split_fbf{0}, split_ring{0}, split_area{0}, area_passes{0}, tap_n{0}, tap_kb{0}, crop_n{0}, crop_kb{0}, ub_checked{0}, ub_late{0}, ub_late_def{0}, tap_direct{0}, submits{0}, merged{0}, ub_bytes{0};
+
+    struct WsiResults {
+        unsigned long long attempts = 0, success = 0, suboptimal = 0, timeout = 0, not_ready = 0;
+        unsigned long long out_of_date = 0, surface_lost = 0, device_lost = 0, host_oom = 0, device_oom = 0;
+        unsigned long long exclusive_lost = 0, validation_failed = 0, unknown = 0, other = 0;
+        unsigned long long accepted() const { return success + suboptimal; }
+        void record(VkResult result);
+    };
+    struct {
+        /* WSI counters are accessed only under V.pres_mu. Other counters are sampled across threads. */
+        WsiResults acquire, present;
+        unsigned long long swapchain_creates = 0, suppressed_suboptimal = 0;
+        std::atomic<uint64_t> fence_wait_us{0}, vis_read_us{0}, timestamp_read_us{0};
+        std::atomic<uint64_t> vis_unavailable{0}, vis_read_failures{0};
+        std::atomic<uint64_t> tap_copies[2]{};  /* depth, stencil */
+        std::atomic<uint64_t> split_depth{0}, split_depth_discard{0}, async_skipped{0};
+    } mali;
+};
 extern GxmProf g_prof;
 
 /* core -> draw */

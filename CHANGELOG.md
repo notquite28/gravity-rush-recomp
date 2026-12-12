@@ -18,6 +18,14 @@
 
 See the [Retroid setup checks](PROGRESS.md#guided-startup-checks-on-retroid-pocket-6).
 
+## Android Mali diagnostic preview 1 (0.3.10-mali.1)
+
+Android version code: `13` (diagnostic package only).
+
+- Order the Vulkan present clear before the blit, and reuse acquire semaphores only after the submission that consumed them completes.
+- Minimal shows FPS without sensor polling, GPU timestamps, or CSV recording. The preview can collect diagnostics separately from the overlay.
+- Adds one-at-a-time renderer experiments and optional counters for [issue #1](https://github.com/notquite28/gravity-rush-recomp/issues/1). Mali performance and flicker are not yet verified.
+
 ## [PC builder 0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1) - 2026-12-06
 
 - Refreshed the source download and quick-start guide for Android bootstrap 0.3.9, including Windows setup through WSL 2.

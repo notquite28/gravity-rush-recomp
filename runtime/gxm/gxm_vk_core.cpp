@@ -231,6 +231,7 @@ static void comp_main() {
             if (V.inflight.empty()) { if (V.quit) return; continue; }
             rec = V.inflight.front();
         }
+        const uint64_t fence_start = V.mali_diag ? rt_time_us() : 0;
         bool fence_ok = false;
         for (;;) {
             VkResult r = vkWaitForFences(V.dev, 1, &rec.fence, VK_TRUE, 1000000000ull);
@@ -238,9 +239,14 @@ static void comp_main() {
             if (r != VK_TIMEOUT) { GXM_LOGE("vkWaitForFences failed %d", (int)r); break; }
             if (V.quit) return;
         }
+        if (V.mali_diag) g_prof.mali.fence_wait_us.fetch_add(rt_time_us() - fence_start, std::memory_order_relaxed);
         /* Read these queries after the fence and before done_serial allows slot reuse. */
         if (rec.timing_frame) timing.complete_submit(*rec.timing_frame, [&](GpuFrameTiming &frame) {
-            return fence_ok && collect_gpu_rec(frame, rec);
+            if (!fence_ok) return false;
+            const uint64_t start = V.mali_diag ? rt_time_us() : 0;
+            const bool ok = collect_gpu_rec(frame, rec);
+            if (V.mali_diag) g_prof.mali.timestamp_read_us.fetch_add(rt_time_us() - start, std::memory_order_relaxed);
+            return ok;
         });
         vkd_complete_rec(rec);
         for (auto &n : rec.notifs) { if (n.addr) { std::atomic_thread_fence(std::memory_order_release); memcpy(g_gmem + n.addr, &n.value, 4); } }
@@ -268,12 +274,19 @@ uint64_t vk_last_serial() { std::lock_guard<std::mutex> lk(V.sub_mu); return V.n
  * under g_be_mu (a pending slot stays `recording` so it is neither reused nor lets the ring tail move). GXM_BATCH_SUBMIT=0 disables. */
 struct PendSub { VkCommandBuffer cbs[2]; uint32_t ncb; SubmitRec rec; int slot; uint64_t re; };
 static std::vector<PendSub> g_pend;
-static const bool g_batch = !getenv("GXM_BATCH_SUBMIT") || atoi(getenv("GXM_BATCH_SUBMIT")) != 0;
+static bool g_batch = true;
 
 /* queue_mu held. take_pending: the queued pieces go first in the same submit (their SubmitRec parts ride along in rec.subs). */
 static uint64_t submit_locked(const VkCommandBuffer *cbs, uint32_t ncb, VkSemaphore wait, VkPipelineStageFlags wstage, VkSemaphore signal, SubmitRec &rec, bool take_pending) {
     { std::lock_guard<std::mutex> lk(V.sub_mu); if (!V.fence_pool.empty()) { rec.fence = V.fence_pool.back(); V.fence_pool.pop_back(); } }
-    if (!rec.fence) { VkFenceCreateInfo fi{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO }; VKCHK(vkCreateFence(V.dev, &fi, nullptr, &rec.fence)); }
+    if (!rec.fence) {
+        VkFenceCreateInfo fi{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        VkResult r = vkCreateFence(V.dev, &fi, nullptr, &rec.fence);
+        if (r != VK_SUCCESS) {
+            if (wait) rt_fatal("present: vkCreateFence failed after acquire: %d", (int)r);
+            GXM_LOGE("vkCreateFence failed: %d", (int)r);
+        }
+    }
     std::vector<VkCommandBuffer> all; std::vector<int> pslots; std::vector<uint64_t> pre;
     if (take_pending) for (auto &p : g_pend) { for (uint32_t i = 0; i < p.ncb; i++) all.push_back(p.cbs[i]); pslots.push_back(p.slot); pre.push_back(p.re); rec.subs.push_back(std::move(p.rec)); }
     if (take_pending) g_pend.clear();
@@ -287,7 +300,12 @@ static uint64_t submit_locked(const VkCommandBuffer *cbs, uint32_t ncb, VkSemaph
     }
     g_prof.submits++;
     if (V.timing_pool && (rec.slot >= 0 || !rec.subs.empty())) rec.timing_frame = timing.attach_submit();
-    VKCHK(vkQueueSubmit(V.queue, 1, &si, rec.fence));
+    VkResult r = vkQueueSubmit(V.queue, 1, &si, rec.fence);
+    if (r != VK_SUCCESS) {
+        /* A failed present submit has not consumed the acquire semaphore. Do not retry it. */
+        if (wait) rt_fatal("present: vkQueueSubmit failed after acquire: %d", (int)r);
+        GXM_LOGE("vkQueueSubmit failed: %d", (int)r);
+    }
     for (size_t i = 0; i < pslots.size(); i++) { Slot &ps = V.slots[pslots[i]]; ps.re = pre[i]; ps.serial = rec.serial; ps.pending = false; ps.recording = false; }
     {
         std::lock_guard<std::mutex> lk(V.sub_mu);
@@ -420,23 +438,27 @@ void vk_finish() {
 /* init                                                                                              */
 /* ================================================================================================ */
 static bool create_instance() {
-    const char *e = getenv("GR_VK_LOADER");
-    (void)e;
     PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)plat_vk_get_instance_proc_addr();
     if (gipa && !getenv("GXM_OWN_LOADER")) volkInitializeCustom(gipa); else if (volkInitialize() != VK_SUCCESS) { GXM_LOGE("no Vulkan loader"); return false; }
     uint32_t ext_n = 0; const char *const *plat_ext = plat_vk_instance_extensions(&ext_n);
-    std::vector<const char *> exts(plat_ext, plat_ext + ext_n);
-    std::vector<const char *> layers;
-    bool validation = getenv("GXM_VALIDATION") != nullptr;
-    if (validation) layers.push_back("VK_LAYER_KHRONOS_validation");
+    const bool validation = getenv("GXM_VALIDATION") != nullptr;
+    const char *layer = "VK_LAYER_KHRONOS_validation";
     VkApplicationInfo ai{ VK_STRUCTURE_TYPE_APPLICATION_INFO }; ai.pApplicationName = "GravityRushPort"; ai.apiVersion = VK_API_VERSION_1_1;
     uint32_t inst_ver = VK_API_VERSION_1_0; if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&inst_ver);
     if (inst_ver < VK_API_VERSION_1_1) ai.apiVersion = VK_API_VERSION_1_0;
     VkInstanceCreateInfo ci{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ci.pApplicationInfo = &ai;
-    ci.enabledExtensionCount = (uint32_t)exts.size(); ci.ppEnabledExtensionNames = exts.data();
-    ci.enabledLayerCount = (uint32_t)layers.size(); ci.ppEnabledLayerNames = layers.data();
+    ci.enabledExtensionCount = ext_n; ci.ppEnabledExtensionNames = plat_ext;
+    ci.enabledLayerCount = validation ? 1 : 0; ci.ppEnabledLayerNames = validation ? &layer : nullptr;
     VkResult r = vkCreateInstance(&ci, nullptr, &V.inst);
-    if (r != VK_SUCCESS && validation) { ci.enabledLayerCount = 0; r = vkCreateInstance(&ci, nullptr, &V.inst); }
+    if (validation) {
+        if (r == VK_SUCCESS) GXM_LOGI("Vulkan validation: enabled");
+        else {
+            GXM_LOGW("Vulkan validation: unavailable (%d)", (int)r);
+            ci.enabledLayerCount = 0;
+            ci.ppEnabledLayerNames = nullptr;
+            r = vkCreateInstance(&ci, nullptr, &V.inst);
+        }
+    }
     if (r != VK_SUCCESS) { GXM_LOGE("vkCreateInstance failed %d", (int)r); return false; }
     volkLoadInstance(V.inst);
     return true;
@@ -602,7 +624,7 @@ static void create_layouts_and_ring() {
     /* present command buffers */
     VkCommandPoolCreateInfo cpi{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; cpi.queueFamilyIndex = V.qfam; cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     VKCHK(vkCreateCommandPool(V.dev, &cpi, nullptr, &V.pres_pool));
-    VkCommandBufferAllocateInfo cai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; cai.commandPool = V.pres_pool; cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cai.commandBufferCount = 4;
+    VkCommandBufferAllocateInfo cai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; cai.commandPool = V.pres_pool; cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cai.commandBufferCount = PRESENT_CB_COUNT;
     VKCHK(vkAllocateCommandBuffers(V.dev, &cai, V.pres_cb));
 }
 
@@ -640,6 +662,11 @@ static void create_dummies() {
 bool vk_init(const SceGxmInitParamsHost &p) {
     (void)p;
     if (V.dev) return true;
+    const char *batch = getenv("GXM_BATCH_SUBMIT");
+    g_batch = !batch || atoi(batch) != 0;
+    const char *diag = getenv("GXM_MALI_DIAG");
+    V.mali_diag = diag && !strcmp(diag, "1");
+    GXM_LOGI("renderer boot options: GXM_BATCH_SUBMIT=%d GXM_MALI_DIAG=%d", (int)g_batch, (int)V.mali_diag);
     const char *sc = getenv("GXM_SCALE"); if (!sc) sc = getenv("GR_SCALE");
     V.scale = sc ? (float)atof(sc) : G.scale; if (V.scale < 0.5f || V.scale > 4.0f) V.scale = 2.0f;
     {   /* 120 fps mode: the GPU (Adreno, 80-98 % busy at 600-1200 MHz in the S25+ log at scale 3.0) cannot fit 2880x1632 into 8.3 ms; cap the render scale (GXM_SCALE_120=<x>, 0 = no cap; default 2.0) */
@@ -664,9 +691,9 @@ bool vk_init(const SceGxmInitParamsHost &p) {
     if (!create_instance() || !create_device(driver)) return false;
     create_layouts_and_ring();
     create_dummies();
-    V.comp_thread = std::thread(comp_main);
     extern void vkd_init();
     vkd_init();
+    V.comp_thread = std::thread(comp_main);
     {
         std::lock_guard<std::mutex> lk(gpu_info_mu);
         strcpy(gpu_driver, driver.driverName);
@@ -711,13 +738,34 @@ void vk_shutdown() {
 /* ================================================================================================ */
 /* swapchain + present                                                                               */
 /* ================================================================================================ */
+static void free_swapchain() {
+    for (auto s : V.sc.render_done) if (s) vkDestroySemaphore(V.dev, s, nullptr);
+    for (auto &s : V.sc.acquire_sem) {
+        if (s) vkDestroySemaphore(V.dev, s, nullptr);
+        s = VK_NULL_HANDLE;
+    }
+    V.sc.render_done.clear();
+    vkDestroySwapchainKHR(V.dev, V.sc.sc, nullptr);
+    V.sc.sc = VK_NULL_HANDLE;
+    V.sc.imgs.clear();
+}
+
 static void destroy_swapchain() {
-    if (V.sc.sc) {
+    if (!V.sc.sc) return;
+    {
+        /* Legacy WSI teardown: device idle is not a present fence. */
+        std::lock_guard<std::mutex> qk(V.queue_mu);
         vkDeviceWaitIdle(V.dev);
-        for (auto s : V.sc.render_done) vkDestroySemaphore(V.dev, s, nullptr);
-        for (auto s : V.sc.acquire_sem) vkDestroySemaphore(V.dev, s, nullptr);
-        V.sc.render_done.clear(); V.sc.acquire_sem.clear();
-        vkDestroySwapchainKHR(V.dev, V.sc.sc, nullptr); V.sc.sc = VK_NULL_HANDLE; V.sc.imgs.clear();
+    }
+    free_swapchain();
+}
+
+static const char *present_mode_name(VkPresentModeKHR mode) {
+    switch (mode) {
+    case VK_PRESENT_MODE_FIFO_KHR: return "fifo";
+    case VK_PRESENT_MODE_MAILBOX_KHR: return "mailbox";
+    case VK_PRESENT_MODE_IMMEDIATE_KHR: return "immediate";
+    default: return "unknown";
     }
 }
 
@@ -755,22 +803,90 @@ static bool create_swapchain() {
     ci.preTransform = pre; ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     /* The game is already paced by the virtual 60 Hz vblank (sceDisplayWaitSetFrameBuf*), so a blocking FIFO present on top of it would add up (30 fps -> 20 fps).
      * Prefer MAILBOX (latest image wins, never blocks), else IMMEDIATE, else FIFO. GXM_PRESENT_MODE=fifo|mailbox|immediate overrides. */
+    const char *want = getenv("GXM_PRESENT_MODE");
     VkPresentModeKHR pm = VK_PRESENT_MODE_FIFO_KHR; { uint32_t pn = 0; vkGetPhysicalDeviceSurfacePresentModesKHR(V.phys, V.surf, &pn, nullptr); std::vector<VkPresentModeKHR> pms(pn); vkGetPhysicalDeviceSurfacePresentModesKHR(V.phys, V.surf, &pn, pms.data());
-        const char *want = getenv("GXM_PRESENT_MODE"); bool mb = false, im = false; for (auto m : pms) { if (m == VK_PRESENT_MODE_MAILBOX_KHR) mb = true; if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) im = true; }
+        bool mb = false, im = false; for (auto m : pms) { if (m == VK_PRESENT_MODE_MAILBOX_KHR) mb = true; if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) im = true; }
         if (want && !strcmp(want, "fifo")) pm = VK_PRESENT_MODE_FIFO_KHR; else if (want && !strcmp(want, "immediate") && im) pm = VK_PRESENT_MODE_IMMEDIATE_KHR; else if (mb) pm = VK_PRESENT_MODE_MAILBOX_KHR; else if (im) pm = VK_PRESENT_MODE_IMMEDIATE_KHR; }
-    GXM_LOGI("present mode %d", (int)pm);
+    GXM_LOGI("present mode %d: requested=%s selected=%s", (int)pm, want ? want : "auto", present_mode_name(pm));
     ci.presentMode = pm; ci.clipped = VK_TRUE; ci.oldSwapchain = old;
     VkSwapchainKHR nsc = VK_NULL_HANDLE;
-    if (vkCreateSwapchainKHR(V.dev, &ci, nullptr, &nsc) != VK_SUCCESS) { GXM_LOGE("vkCreateSwapchainKHR failed"); return false; }
-    if (old) { vkDeviceWaitIdle(V.dev); for (auto s : V.sc.render_done) vkDestroySemaphore(V.dev, s, nullptr); for (auto s : V.sc.acquire_sem) vkDestroySemaphore(V.dev, s, nullptr); V.sc.render_done.clear(); V.sc.acquire_sem.clear(); vkDestroySwapchainKHR(V.dev, old, nullptr); }
+    VkResult r = vkCreateSwapchainKHR(V.dev, &ci, nullptr, &nsc);
+    /* Passing oldSwapchain retires it even when creation fails. */
+    destroy_swapchain();
+    if (r != VK_SUCCESS) { GXM_LOGE("vkCreateSwapchainKHR failed %d", (int)r); return false; }
     V.sc.sc = nsc; V.sc.fmt = sf.format; V.sc.ext = ext;
-    n = 0; vkGetSwapchainImagesKHR(V.dev, nsc, &n, nullptr); V.sc.imgs.resize(n); vkGetSwapchainImagesKHR(V.dev, nsc, &n, V.sc.imgs.data());
+    n = 0;
+    r = vkGetSwapchainImagesKHR(V.dev, nsc, &n, nullptr);
+    if (r == VK_SUCCESS) {
+        V.sc.imgs.resize(n);
+        r = vkGetSwapchainImagesKHR(V.dev, nsc, &n, V.sc.imgs.data());
+    }
+    if (r != VK_SUCCESS) {
+        GXM_LOGE("vkGetSwapchainImagesKHR failed %d", (int)r);
+        free_swapchain();
+        return false;
+    }
+    V.sc.imgs.resize(n);
+    V.sc.render_done.resize(n);
     VkSemaphoreCreateInfo semi{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-    for (uint32_t i = 0; i < n; i++) { VkSemaphore s; vkCreateSemaphore(V.dev, &semi, nullptr, &s); V.sc.render_done.push_back(s); }
-    for (uint32_t i = 0; i < n + 1; i++) { VkSemaphore s; vkCreateSemaphore(V.dev, &semi, nullptr, &s); V.sc.acquire_sem.push_back(s); }
-    V.sc.acq_idx = 0;
+    auto create_semaphore = [&](VkSemaphore &out) {
+        VkSemaphore s;
+        VkResult result = vkCreateSemaphore(V.dev, &semi, nullptr, &s);
+        if (result != VK_SUCCESS) {
+            GXM_LOGE("swapchain vkCreateSemaphore failed %d", (int)result);
+            free_swapchain();
+            return false;
+        }
+        out = s;
+        return true;
+    };
+    for (auto &s : V.sc.render_done) if (!create_semaphore(s)) return false;
+    for (auto &s : V.sc.acquire_sem) if (!create_semaphore(s)) return false;
+    V.sc.mode = pm;
+    if (V.mali_diag) ++g_prof.mali.swapchain_creates;
     GXM_LOGI("swapchain %ux%u, %u images, format %d", ext.width, ext.height, n, (int)sf.format);
     return true;
+}
+
+/* The Android WSI wrapper calls this on the presenting thread before converting SUBOPTIMAL to SUCCESS. */
+static thread_local bool present_suboptimal_suppressed;
+extern "C" void gxm_mali_note_suppressed_suboptimal() { present_suboptimal_suppressed = true; }
+
+void GxmProf::WsiResults::record(VkResult result) {
+    ++attempts;
+    switch (result) {
+    case VK_SUCCESS: ++success; break;
+    case VK_SUBOPTIMAL_KHR: ++suboptimal; break;
+    case VK_TIMEOUT: ++timeout; break;
+    case VK_NOT_READY: ++not_ready; break;
+    case VK_ERROR_OUT_OF_DATE_KHR: ++out_of_date; break;
+    case VK_ERROR_SURFACE_LOST_KHR: ++surface_lost; break;
+    case VK_ERROR_DEVICE_LOST: ++device_lost; break;
+    case VK_ERROR_OUT_OF_HOST_MEMORY: ++host_oom; break;
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY: ++device_oom; break;
+    case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT: ++exclusive_lost; break;
+    case VK_ERROR_VALIDATION_FAILED_EXT: ++validation_failed; break;
+    case VK_ERROR_UNKNOWN: ++unknown; break;
+    default: ++other; break;
+    }
+}
+
+static void log_wsi_results(unsigned long long now, const char *operation, const GxmProf::WsiResults &counts) {
+    GXM_LOGI("mali-diag mono_us=%llu %s: attempts=%llu accepted=%llu failed=%llu success=%llu suboptimal=%llu timeout=%llu not_ready=%llu out_of_date=%llu surface_lost=%llu device_lost=%llu host_oom=%llu device_oom=%llu exclusive_lost=%llu validation_failed=%llu unknown=%llu other=%llu",
+        now, operation, counts.attempts, counts.accepted(), counts.attempts - counts.accepted(), counts.success, counts.suboptimal,
+        counts.timeout, counts.not_ready, counts.out_of_date, counts.surface_lost, counts.device_lost, counts.host_oom,
+        counts.device_oom, counts.exclusive_lost, counts.validation_failed, counts.unknown, counts.other);
+}
+
+static void log_mali_profile(unsigned long long now) {
+    const auto &m = g_prof.mali;
+    const auto load = [](const std::atomic<uint64_t> &counter) { return (unsigned long long)counter.load(std::memory_order_relaxed); };
+    log_wsi_results(now, "acquire", m.acquire);
+    log_wsi_results(now, "present", m.present);
+    GXM_LOGI("mali-diag mono_us=%llu surface_gen=%d recreates=%llu mode=%s images=%zu suppressed_suboptimal=%llu; completion_us fence_wait=%llu visibility_read=%llu timestamp_read=%llu writeback=%llu; visibility_unavailable=%llu visibility_read_failures=%llu depth_copies=%llu stencil_copies=%llu splits_with_depth=%llu splits_with_depth_discard=%llu async_draws_skipped=%llu",
+        now, V.sc.surf_gen, m.swapchain_creates - 1, present_mode_name(V.sc.mode), V.sc.imgs.size(), m.suppressed_suboptimal,
+        load(m.fence_wait_us), load(m.vis_read_us), load(m.timestamp_read_us), load(g_prof.wb_us), load(m.vis_unavailable),
+        load(m.vis_read_failures), load(m.tap_copies[0]), load(m.tap_copies[1]), load(m.split_depth), load(m.split_depth_discard), load(m.async_skipped));
 }
 
 extern RImg *vkd_find_present_image(const DisplayFB &fb);
@@ -782,14 +898,16 @@ bool vk_present(const DisplayFB &fb) {
     if (!src) { GXM_LOGW("present: no image for framebuffer 0x%08x", fb.base); return false; }
     if (!V.sc.sc || plat_surface_generation() != V.sc.surf_gen) { if (!create_swapchain()) return false; }
     for (int attempt = 0; attempt < 2; attempt++) {
-        VkSemaphore acq = V.sc.acquire_sem[V.sc.acq_idx]; V.sc.acq_idx = (V.sc.acq_idx + 1) % (uint32_t)V.sc.acquire_sem.size();
+        int ci = V.pres_cb_next;
+        /* The old submit must have consumed this slot's semaphore before WSI signals it again. */
+        { uint64_t pw0 = rt_time_us(); if (V.pres_cb_serial[ci]) vk_wait_serial(V.pres_cb_serial[ci]); g_prof.pcbwait_us += rt_time_us() - pw0; }
+        VkSemaphore acq = V.sc.acquire_sem[ci];
         uint32_t idx = 0;
         uint64_t pa0 = rt_time_us();
         VkResult r = vkAcquireNextImageKHR(V.dev, V.sc.sc, 1000000000ull, acq, VK_NULL_HANDLE, &idx); g_prof.acq_us += rt_time_us() - pa0;
+        if (V.mali_diag) g_prof.mali.acquire.record(r);
         if (r == VK_ERROR_OUT_OF_DATE_KHR) { if (!create_swapchain()) return false; continue; }
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { GXM_LOGW("acquire failed %d", (int)r); return false; }
-        int ci = V.pres_cb_next; V.pres_cb_next = (V.pres_cb_next + 1) % 4;
-        { uint64_t pw0 = rt_time_us(); if (V.pres_cb_serial[ci]) vk_wait_serial(V.pres_cb_serial[ci]); g_prof.pcbwait_us += rt_time_us() - pw0; }
         VkCommandBuffer cb = V.pres_cb[ci]; vkResetCommandBuffer(cb, 0);
         VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; vkBeginCommandBuffer(cb, &bi);
         VkImage dst = V.sc.imgs[idx];
@@ -799,6 +917,8 @@ bool vk_present(const DisplayFB &fb) {
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
         VkClearColorValue cc = { { 0, 0, 0, 1 } }; VkImageSubresourceRange rng{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         vkCmdClearColorImage(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cc, 1, &rng);
+        vkc_fill_image_barrier(b[1], dst, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b[1]);
         float sx = (float)V.sc.ext.width / (float)src->w, sy = (float)V.sc.ext.height / (float)src->h, s = std::min(sx, sy);   /* host image aspect (equals vw:vh unless widescreen widened it) */
         int dw = (int)(src->w * s), dh = (int)(src->h * s), dx = ((int)V.sc.ext.width - dw) / 2, dy = ((int)V.sc.ext.height - dh) / 2;
         { float W = (float)V.sc.ext.width, Hh = (float)V.sc.ext.height; g_pres_rect[0] = dx / W; g_pres_rect[1] = dy / Hh; g_pres_rect[2] = (dx + dw) / W; g_pres_rect[3] = (dy + dh) / Hh; g_pres_valid = 1; }
@@ -812,16 +932,29 @@ bool vk_present(const DisplayFB &fb) {
         SubmitRec rec; rec.present_cb = ci;
         uint64_t ser = submit_raw(&cb, 1, acq, VK_PIPELINE_STAGE_TRANSFER_BIT, V.sc.render_done[idx], rec);
         V.pres_cb_serial[ci] = ser;
+        V.pres_cb_next = (ci + 1) % PRESENT_CB_COUNT;
         VkPresentInfoKHR pi{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR }; pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &V.sc.render_done[idx]; pi.swapchainCount = 1; pi.pSwapchains = &V.sc.sc; pi.pImageIndices = &idx;
+        if (V.mali_diag) present_suboptimal_suppressed = false;
         {
             std::lock_guard<std::mutex> qk(V.queue_mu);
             uint64_t pq0 = rt_time_us(); r = vkQueuePresentKHR(V.queue, &pi); g_prof.presq_us += rt_time_us() - pq0;
         }
+        if (V.mali_diag) {
+            if (present_suboptimal_suppressed) ++g_prof.mali.suppressed_suboptimal;
+            g_prof.mali.present.record(present_suboptimal_suppressed ? VK_SUBOPTIMAL_KHR : r);
+        }
         V.frame++; V.epoch++;
         if (V.frame % 300 == 0) GXM_LOGI("gxm perf: vkQueueSubmit %llu (+%llu scene pieces batched into them), direct depth samples %llu, depth/stencil copies %llu, uniform bytes compared %llu MB", (unsigned long long)g_prof.submits.load(), (unsigned long long)g_prof.merged.load(), (unsigned long long)g_prof.tap_direct.load(), (unsigned long long)g_prof.tap_n.load(), (unsigned long long)g_prof.ub_bytes.load() >> 20);
         { extern void vk_save_pipeline_cache_if_dirty(); if (V.frame % 900 == 0) vk_save_pipeline_cache_if_dirty(); }   /* every ~15 s at 60 fps, only if new pipelines appeared */
-        if (V.frame % 300 == 0) { static uint64_t t0 = rt_time_us(), last = t0, lf = 0; uint64_t now = rt_time_us(); GXM_LOGI("presented %llu frames, %.1f fps recently", (unsigned long long)V.frame, (V.frame - lf) * 1e6 / (double)(now - last));
-          if (true) GXM_LOGI("profile (ms, cumulative): pipeline %llu (%llu), texture-create %llu (%llu), texture-hash %llu, sync-wait %llu, slot-wait %llu, ring-wait %llu, writeback-wait %llu; present internals: acquire %llu pcb-wait %llu queuePresent %llu; display: gpu-wait %llu queue-idle %llu present %llu vblank-wait %llu callback %llu; render-thread cpu (ms): draw %llu [idx-scan+vertex/index copy %llu, uniform copy %llu, descriptor-sets %llu, pipeline-lookup+state+record %llu, of which lock-free pre-pass (index scan + uniform hash) %llu] begin-scene %llu end-scene %llu; scenes %llu draws %llu splits %llu; visibility queries %llu (over-budget %llu), results %llu (zero %llu); split reasons: self-sample %llu fb-fetch-switch %llu ring/desc %llu render-area %llu (area-limited passes %llu); depth/stencil taps %llu (%llu MB), sub-rect crops %llu (%llu MB); uniform buffers re-checked %llu, changed after draw: user buffers %llu, default buffers %llu", (unsigned long long)g_prof.pipe_us / 1000, (unsigned long long)g_prof.pipes.load(), (unsigned long long)g_prof.tex_us / 1000, (unsigned long long)g_prof.texs.load(), (unsigned long long)g_prof.hash_us / 1000, (unsigned long long)g_prof.sync_us / 1000, (unsigned long long)g_prof.slot_us / 1000, (unsigned long long)g_prof.ring_us / 1000, (unsigned long long)g_prof.wb_us / 1000, (unsigned long long)g_prof.acq_us / 1000, (unsigned long long)g_prof.pcbwait_us / 1000, (unsigned long long)g_prof.presq_us / 1000, (unsigned long long)g_gpuwait_us.load() / 1000, (unsigned long long)g_idle_us.load() / 1000, (unsigned long long)g_present_us.load() / 1000, (unsigned long long)g_vblank_wait_us.load() / 1000, (unsigned long long)g_cb_us.load() / 1000, (unsigned long long)g_prof.draw_us / 1000, (unsigned long long)g_prof.s_idx / 1000, (unsigned long long)g_prof.s_ubvb / 1000, (unsigned long long)g_prof.desc_us / 1000, (unsigned long long)g_prof.s_rec / 1000, (unsigned long long)g_prof.pre_us / 1000, (unsigned long long)g_prof.begin_us / 1000, (unsigned long long)g_prof.end_us / 1000, (unsigned long long)g_prof.scenes.load(), (unsigned long long)g_prof.draws.load(), (unsigned long long)g_prof.split.load(), (unsigned long long)g_prof.vis_q.load(), (unsigned long long)g_prof.vis_over.load(), (unsigned long long)g_prof.vis_total.load(), (unsigned long long)g_prof.vis_zero.load(), (unsigned long long)g_prof.split_self.load(), (unsigned long long)g_prof.split_fbf.load(), (unsigned long long)g_prof.split_ring.load(), (unsigned long long)g_prof.split_area.load(), (unsigned long long)g_prof.area_passes.load(), (unsigned long long)g_prof.tap_n.load(), (unsigned long long)g_prof.tap_kb.load() / 1024, (unsigned long long)g_prof.crop_n.load(), (unsigned long long)g_prof.crop_kb.load() / 1024, (unsigned long long)g_prof.ub_checked.load(), (unsigned long long)g_prof.ub_late.load(), (unsigned long long)g_prof.ub_late_def.load()); last = now; lf = V.frame; }
+        if (V.frame % 300 == 0) {
+            static uint64_t last = 0;
+            const uint64_t now = rt_time_us();
+            if (last && now > last) GXM_LOGI("present attempts %llu, %.1f attempts/s recently", (unsigned long long)V.frame, 300e6 / (double)(now - last));
+            else GXM_LOGI("present attempts %llu", (unsigned long long)V.frame);
+            last = now;
+            GXM_LOGI("profile (ms, cumulative): pipeline %llu (%llu), texture-create %llu (%llu), texture-hash %llu, sync-wait %llu, slot-wait %llu, ring-wait %llu, writeback-wait %llu; present internals: acquire %llu pcb-wait %llu queuePresent %llu; display: gpu-wait %llu queue-idle %llu present %llu vblank-wait %llu callback %llu; render-thread cpu (ms): draw %llu [idx-scan+vertex/index copy %llu, uniform copy %llu, descriptor-sets %llu, pipeline-lookup+state+record %llu, of which lock-free pre-pass (index scan + uniform hash) %llu] begin-scene %llu end-scene %llu; scenes %llu draws %llu splits %llu; visibility queries %llu (over-budget %llu), results %llu (zero %llu); split reasons: self-sample %llu fb-fetch-switch %llu ring/desc %llu render-area %llu (area-limited passes %llu); depth/stencil taps %llu (%llu MB), sub-rect crops %llu (%llu MB); uniform buffers re-checked %llu, changed after draw: user buffers %llu, default buffers %llu", (unsigned long long)g_prof.pipe_us / 1000, (unsigned long long)g_prof.pipes.load(), (unsigned long long)g_prof.tex_us / 1000, (unsigned long long)g_prof.texs.load(), (unsigned long long)g_prof.hash_us / 1000, (unsigned long long)g_prof.sync_us / 1000, (unsigned long long)g_prof.slot_us / 1000, (unsigned long long)g_prof.ring_us / 1000, (unsigned long long)g_prof.wb_us / 1000, (unsigned long long)g_prof.acq_us / 1000, (unsigned long long)g_prof.pcbwait_us / 1000, (unsigned long long)g_prof.presq_us / 1000, (unsigned long long)g_gpuwait_us.load() / 1000, (unsigned long long)g_idle_us.load() / 1000, (unsigned long long)g_present_us.load() / 1000, (unsigned long long)g_vblank_wait_us.load() / 1000, (unsigned long long)g_cb_us.load() / 1000, (unsigned long long)g_prof.draw_us / 1000, (unsigned long long)g_prof.s_idx / 1000, (unsigned long long)g_prof.s_ubvb / 1000, (unsigned long long)g_prof.desc_us / 1000, (unsigned long long)g_prof.s_rec / 1000, (unsigned long long)g_prof.pre_us / 1000, (unsigned long long)g_prof.begin_us / 1000, (unsigned long long)g_prof.end_us / 1000, (unsigned long long)g_prof.scenes.load(), (unsigned long long)g_prof.draws.load(), (unsigned long long)g_prof.split.load(), (unsigned long long)g_prof.vis_q.load(), (unsigned long long)g_prof.vis_over.load(), (unsigned long long)g_prof.vis_total.load(), (unsigned long long)g_prof.vis_zero.load(), (unsigned long long)g_prof.split_self.load(), (unsigned long long)g_prof.split_fbf.load(), (unsigned long long)g_prof.split_ring.load(), (unsigned long long)g_prof.split_area.load(), (unsigned long long)g_prof.area_passes.load(), (unsigned long long)g_prof.tap_n.load(), (unsigned long long)g_prof.tap_kb.load() / 1024, (unsigned long long)g_prof.crop_n.load(), (unsigned long long)g_prof.crop_kb.load() / 1024, (unsigned long long)g_prof.ub_checked.load(), (unsigned long long)g_prof.ub_late.load(), (unsigned long long)g_prof.ub_late_def.load());
+            if (V.mali_diag) log_mali_profile(now);
+        }
         if (r == VK_ERROR_OUT_OF_DATE_KHR) create_swapchain();
         else if (r == VK_SUBOPTIMAL_KHR) {   /* only rebuild when the surface size really changed (SUBOPTIMAL is permanent when the compositor rotates for us) */
             VkSurfaceCapabilitiesKHR caps; if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.phys, V.surf, &caps) == VK_SUCCESS) {
