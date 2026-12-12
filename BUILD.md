@@ -1,6 +1,11 @@
 # Build guide
 
-Use an owned *Gravity Rush* PCSA00011 01.01 dump. The executable is the decrypted `eboot.bin.elf`, not the encrypted Vita `eboot.bin`. Keep input paths, signing material, intermediate outputs, and APKs private. See [PROGRESS.md](PROGRESS.md) for what has been tested.
+Use a dump you made from your legally owned PS Vita copy of *Gravity Rush*
+(PCSA00011 version 01.01). Check the [game files and distribution notice](README.md#game-inputs-and-distribution)
+before dumping or decrypting the game. Use the decrypted `eboot.bin.elf`,
+not the encrypted Vita `eboot.bin`. Do not publish private build inputs,
+signing material, intermediate outputs, or standard APKs.
+See [PROGRESS.md](PROGRESS.md) for what has been tested.
 
 ## Choose a target
 
@@ -172,15 +177,19 @@ keeps your saves and compiled build cache.
 ### Move a compiled build to another Android device
 
 1. On the source device, choose **Saves & data → Export compiled build ZIP**.
-2. On the destination, install the same bootstrap release and import your game
-   data.
+2. On your other device, install the same bootstrap release and import your
+   own game dump.
 3. Choose **Import compiled build ZIP** on **Prepare game**. If setup is already
    complete, use **Saves & data → Import compiled build ZIP** instead.
 
 The app checks the build identities and file checksums before installing the
 ZIP. A build made with a different recipe needs to be rebuilt.
 
-The ZIP contains native code derived from your game. Only import your own exports or a source you trust, and keep them private. Checksums detect damaged files, not malicious code. Game data, saves, Vita keys, settings, GPU drivers, and device-specific Vulkan pipeline caches are not included. [Transfer saves separately](#import-and-export-saves).
+The ZIP contains native code derived from your game. Use your own export and
+do not upload or share it. Checksums can spot a damaged ZIP, but can't tell
+you whether the code is safe. The ZIP does not include game data, saves, Vita
+keys, settings, GPU drivers, or device-specific Vulkan pipeline caches.
+[Transfer saves separately](#import-and-export-saves).
 
 ### Import and export saves
 
@@ -250,9 +259,11 @@ See [measured build times and test limits](PROGRESS.md#pc-and-phone-build-times)
 
 ### Skip startup screens
 
-Enable **Skip startup screens** in launcher settings to skip the health warning
-and the Sony Computer Entertainment and Japan Studio logos on the next Play.
-It is off by default. The apple scene and story cutscenes still play.
+In builds from current source, open **Graphics → Startup** in the launcher and
+enable **Skip startup screens**. On the next **Play**, the game skips the health
+warning and Sony Computer Entertainment logo and hides the Japan Studio logo.
+The option is off by default. The apple scene and story cutscenes still play.
+It is not in the published 0.4.0 APK.
 
 ### Open the in-game menu
 
@@ -279,7 +290,7 @@ installed app data.
 | Problem | What to try first |
 |---|---|
 | First launch is taking a long time | The first on-device build can take several minutes. Keep the launcher open while it builds. If it reports an error, save the error text rather than clearing data. |
-| Compiled build ZIP rejected | Use a trusted export made for the APK on your phone, or choose **Build on this device**. A save ZIP isn't a compiled build. See [build transfer](#move-a-compiled-build-to-another-android-device). |
+| Compiled build ZIP rejected | Use a compatible export or choose **Build on this device**. A save ZIP isn't a compiled build. See [build transfer](#move-a-compiled-build-to-another-android-device). |
 | Stutter, low frame rate, or flicker | Try **30 fps** and the **System driver**, with the overlay off. If it's still slow, lower the internal resolution. Change one setting at a time. Leave advanced troubleshooting settings at their defaults. |
 | In-game menu is missing | See [how to open the menu on your version](#open-the-in-game-menu). If on-screen controls are hidden in 0.4.0, use **Back**. |
 | Continue doesn't load imported progress | Follow the [save transfer guide](#import-and-export-saves) and keep the original backup. Report where it came from and whether the importer offered a checkpoint choice. |

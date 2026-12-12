@@ -64,9 +64,26 @@ See the [Android bootstrap changelog](CHANGELOG.md) for release summaries.
 
 ## Game inputs and distribution
 
-Use your own legally obtained copy of *Gravity Rush*, PCSA00011 version 01.01. This repository does not ship the game dump, license, private key header, recompiled game code, or translated game shaders.
+> [!IMPORTANT]
+> **No game files are provided.** This repository and the public bootstrap APK
+> do not include the game, game licenses, Vita keys, or prebuilt game code and
+> shaders. The app does not download the game.
+>
+> You must legally own *Gravity Rush* for PS Vita and make your own dump
+> (PCSA00011 version 01.01). Check the law where you live before dumping or
+> decrypting the game. Rules on copying and bypassing copy protection vary by
+> jurisdiction. Owning a copy does not automatically authorize either.
+> Keep your dump, license, Vita keys, and compiled build ZIPs private. Do not
+> upload or share them.
 
-The only APK intended for [GitHub Releases](https://github.com/notquite28/gravity-rush-recomp/releases) is `gravity-rush-bootstrap-arm64.apk`. It includes both 30 and 60 fps modes, but no game files, Vita keys, or prebuilt game output. The standard build is for private development and is never a release download.
+For examples, see the U.S. Copyright Office's guidance on
+[software backups](https://www.copyright.gov/help/faq/faq-digital.html) and
+[U.S. access-control law](https://www.copyright.gov/title17/92chap12.html#1201),
+and the EU Court of Justice's
+[*Nintendo v. PC Box* summary](https://eur-lex.europa.eu/legal-content/EN/SUM/?uri=CELEX:62012CJ0355)
+on video games and copy protection.
+
+The only APK intended for [GitHub Releases](https://github.com/notquite28/gravity-rush-recomp/releases) is `gravity-rush-bootstrap-arm64.apk`. It includes both 30 and 60 fps modes. The standard build is for private development and is never a release download.
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
@@ -92,6 +109,9 @@ app. Don't uninstall or clear its data.
 
 For your first run, use **30 fps** and the **System driver**. You can ignore
 **Diagnostics** unless you're [troubleshooting a problem](#android-troubleshooting).
+
+Current source builds can [skip the startup screens](BUILD.md#skip-startup-screens).
+The option is not in the published 0.4.0 APK.
 
 ### PC and phone: build on PC, then import
 

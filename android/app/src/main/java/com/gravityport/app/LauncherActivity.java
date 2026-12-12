@@ -597,7 +597,7 @@ public class LauncherActivity extends Activity {
             hint(local, "Build game code and translate shaders offline. This can take several minutes.");
             buildOnDevice = actionButton(local, "Build on this device", true, () -> chooseLocalBuild(true));
             LinearLayout transfer = card(body);
-            hint(transfer, "A compatible compiled export skips the build. Only use a ZIP from someone you trust.");
+            hint(transfer, "Import a compatible compiled build to skip building on this device.");
             importCompiledBuild = actionButton(transfer, "Import compiled build ZIP", false, this::confirmBuildImport);
         }
         refreshBuildTransferButtons();
@@ -1344,7 +1344,7 @@ public class LauncherActivity extends Activity {
         sv.addView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setupProgress(col);
         col.addView(label("Import a game package", 26, fg));
-        hint(col, "Use your own Gravity Rush PKG and matching license. Only PCSA00011 version 01.01 is supported.");
+        hint(col, "Choose the PKG and matching license from your legally owned PS Vita copy of Gravity Rush. Do not share either file.");
         actionButton(col, "Choose PKG", false, () -> openPicker(REQ_PKG));
         pkgLabel = label(pkgUri == null ? "No PKG selected" : "Selected: " + displayName(pkgUri), 13, dim);
         col.addView(pkgLabel);
@@ -1379,7 +1379,7 @@ public class LauncherActivity extends Activity {
             if (vitaKeyCache().isFile()) {
                 actionButton(other, "Refresh Vita3K support and import", false, () -> startImport(true));
             }
-            hint(col, "Vita3K support is used to decrypt the PKG. Compiling the game is a separate offline step.");
+            hint(col, "Vita3K support downloads files needed to decrypt your PKG. It does not download the game or install Vita3K.");
         }
         startBtn = actionButton(col, "Import game", true, () -> startImport(needsVitaSupport()));
         refreshImportAction();
@@ -1641,8 +1641,8 @@ public class LauncherActivity extends Activity {
         if (isLauncherBusy()) return;
         new AlertDialog.Builder(this)
                 .setTitle("Import compiled build ZIP?")
-                .setMessage("This ZIP contains native game code that will run on your device. Only import your own export or one from someone you trust. File hashes detect corruption, not whether code is safe.\n\nThe cache must match this app's build version. Game data and saves are separate, and device GPU drivers are not copied.")
-                .setPositiveButton("Choose trusted ZIP", (dialog, which) -> pickBuildTransfer(false))
+                .setMessage("Choose a ZIP you exported from your own game. A compiled build contains code that runs on your device. File checks can spot a damaged ZIP, but can't tell you whether the code is safe.\n\nThe build must be compatible with this app. Game data, saves, and GPU drivers are not included.")
+                .setPositiveButton("Choose ZIP", (dialog, which) -> pickBuildTransfer(false))
                 .setNegativeButton("Cancel", null).show();
     }
 
@@ -1740,7 +1740,7 @@ public class LauncherActivity extends Activity {
             } else if (!op.fromSetup) {
                 showMessage(op.exporting ? "Compiled build exported" : "Compatible compiled build ready",
                         op.exporting
-                                ? "The ZIP contains compiled game code and shaders. Move game data and saves separately. Only share it with someone who trusts you."
+                                ? "Use this ZIP to move the build between your own devices. Do not upload or share it. Move game data and saves separately."
                                 : "Compatible compiled game code and shaders are ready. Your settings and saves are unchanged. Press Play when you're ready.");
             }
         } else if (op.exporting) {
@@ -2098,14 +2098,15 @@ public class LauncherActivity extends Activity {
         hero.addView(icon, iconSize);
         hero.addView(label("Set up Gravity Rush", 28, Color.WHITE));
         col.addView(hero);
-        hint(col, "Use your own copy of Gravity Rush, PCSA00011 version 01.01.");
+        hint(col, "Import a dump you made from your legally owned PS Vita copy of Gravity Rush. The app does not include or download the game.");
+        hint(col, "Only PCSA00011 version 01.01 is supported. Do not upload or share your dump, license, or compiled builds.");
         LinearLayout dump = card(col);
         dump.addView(section("Decrypted game ZIP"));
-        hint(dump, "Contains eboot.bin.elf, Gravite.psarc, and args.txt. No license or Vita keys needed.");
+        hint(dump, "Your ZIP must contain eboot.bin.elf, Gravite.psarc, and args.txt. No license or Vita keys needed.");
         actionButton(dump, "Choose decrypted dump ZIP", true, () -> openPicker(REQ_DECRYPTED_ZIP));
         LinearLayout pkg = card(col);
         pkg.addView(section("PKG + license"));
-        hint(pkg, "Use your game package and matching work.bin, .rif, or zRIF. We'll guide you through decryption.");
+        hint(pkg, "Use the PKG and matching work.bin, .rif, or zRIF from your own copy.");
         actionButton(pkg, "Import PKG + license", false, this::buildPkgImportUi);
         addUpdateButton(col);
         setContentView(scroll);

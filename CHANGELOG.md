@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Graphics → Startup → Skip startup screens** skips the health warning and
+  Sony Computer Entertainment logo and hides the Japan Studio logo. It is off
+  by default. The apple scene and story cutscenes still play.
+- Setup explains that players must supply a dump from their own legally owned
+  PS Vita copy. Compiled build ZIPs are for moving builds between your own
+  devices. The import dialog still warns that the ZIP contains executable code.
+
 ## [Android bootstrap 0.4.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.0) - 2026-12-12
 
 Android version code: `13`. Install over 0.3.9 to keep saves, settings, and
