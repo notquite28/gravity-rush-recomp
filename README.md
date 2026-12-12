@@ -42,7 +42,7 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
 - **Guided setup and build transfer.** Import the game, prepare a build if needed, then play. Move a compatible compiled ZIP to another Android device to skip compilation there.
-- **In-game settings cog.** A single top-right button opens Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. No held Back gesture is needed.
+- **In-game menu.** Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. See [how to open the menu](BUILD.md#open-the-in-game-menu) for your build.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
 - **Performance monitoring.** Choose Off, Minimal, Medium, or Full in the launcher or in-game cog. Minimal shows FPS without recording. Medium and Full record a diagnostic CSV; Full displays CPU, memory, temperatures, GPU timings, and the active Vulkan driver.
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
@@ -144,12 +144,10 @@ under **App & help** reopens setup without resetting your choices. Start at
 support custom GPU drivers, expand **Advanced display options** in **Graphics**
 to change drivers. Keep **System driver** unless you need a custom driver.
 
-Tap the **settings cog in the top-right corner**. Recenter and Share log
-are inside that menu rather than separate floating buttons. The cog stays
-visible even if an older installation hid the shortcut buttons. A held physical
-Back button remains an alternative, but a held Android Back gesture is not
-required. Returning to Launcher settings or quitting loses progress
-since the last save.
+On the published **Android bootstrap 0.3.9**, tap the top-right **settings cog**
+or hold the physical **Back** button. In builds from the current source, press
+**Back once** or use the cog when on-screen touch controls are visible.
+Returning to Launcher settings or quitting loses progress since the last save.
 
 Moving to another phone? See [how to transfer a compiled build](BUILD.md#move-a-compiled-build-to-another-android-device).
 Transfer game data and saves separately.

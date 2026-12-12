@@ -16,12 +16,13 @@
 - Import [saves from retail Vita, Vita3K, Vita3K+, or the Android port](BUILD.md#import-and-export-saves). Raw retail backups can include both readable and encrypted checkpoints. The importer lists recovered slots that pass the Vita integrity check, even if their original slot information is missing.
 - Choose which checkpoint **Continue** should load. Android backs up the previous save, rejects ZIPs containing more than one save, and ignores deleted-slot payloads when importing a plaintext backup.
 - **Share Log** and **Share performance CSV** save timestamped copies in **Downloads → Gravity Rush Diagnostics** before opening Android's share sheet. CSV filenames include the capture mode.
+- Press **Back** once to open the in-game menu. The cog appears only when on-screen touch controls are visible.
 
 See the [Retroid setup checks](PROGRESS.md#guided-startup-checks-on-retroid-pocket-6).
 
 ## Android Mali diagnostic preview 2 (0.3.10-mali.2)
 
-Android version code: `14` (diagnostic package only).
+Android version code: `14` (diagnostic package only). The prerelease APK was withdrawn.
 
 - Use the selected capture mode at launch. Keep slow sensor probes outside the pacing sample boundary and flag truncated pacing windows in the CSV.
 - Log repeated swapchain acquire failures even when no frames are presented. Keep GPU timing start and stop off the presentation-side pacing lock.
@@ -29,7 +30,7 @@ Android version code: `14` (diagnostic package only).
 
 ## Android Mali diagnostic preview 1 (0.3.10-mali.1)
 
-Android version code: `13` (diagnostic package only).
+Android version code: `13` (diagnostic package only). The prerelease APK was withdrawn.
 
 - Order the Vulkan present clear before the blit, and reuse acquire semaphores only after the submission that consumed them completes.
 - Minimal shows FPS without sensor polling, GPU timestamps, or CSV recording. The preview can collect diagnostics separately from the overlay.

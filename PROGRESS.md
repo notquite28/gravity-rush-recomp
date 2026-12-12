@@ -125,8 +125,8 @@ does not isolate either change's contribution.
 - **On-device compilation.** The launcher runs the bundled tools from its installed native library directory. It compiles common functions once and includes both versions of changed functions. The game library and shaders are cached separately by build inputs, not by APK update time or frame rate. Play selects the function versions and boot data patches before starting the guest. No separate Termux installation or phone download is required.
 - **Launcher and menu.** Setup imports game files, prepares a build if
   needed, and opens Ready to play. Graphics and controls are in Launcher
-  settings. The in-game cog opens the menu without a held Back gesture and
-  is unaffected by the old shortcut-visibility preference.
+  settings. Current source opens the in-game menu on one Back press and
+  shows the cog only when on-screen touch controls are visible.
 
 ## Before any public binary release
 

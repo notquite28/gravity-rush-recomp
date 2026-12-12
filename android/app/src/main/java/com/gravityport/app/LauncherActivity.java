@@ -665,6 +665,7 @@ public class LauncherActivity extends Activity {
         tc.check(tcv.equals("on") ? tcOn.getId() : (tcv.equals("off") ? tcOff.getId() : tcAuto.getId()));
         tc.setOnCheckedChangeListener((g, id) -> prefs.edit().putString(P_TOUCH, id == tcOn.getId() ? "on" : (id == tcOff.getId() ? "off" : "auto")).apply());
         col.addView(tc);
+        hint(col, "Hiding touch controls also hides the in-game cog. Press Back to open the menu.");
     }
 
     private void buildUi() {
@@ -869,7 +870,7 @@ public class LauncherActivity extends Activity {
         col = card(app);
         col.addView(section("Startup"));
         col.addView(toggle("Go straight to the game", P_SKIP, false));
-        hint(col, "Skip this screen on startup. Open the in-game cog menu and choose "
+        hint(col, "Skip this screen on startup. Open the in-game menu with Back or the cog and choose "
                 + getString(R.string.menu_settings) + " to return.");
         actionButton(col, "Run setup guide", false, () -> {
             if (isLauncherBusy()) return;
@@ -897,7 +898,7 @@ public class LauncherActivity extends Activity {
             hint(diagnostics, "Change one setting per run. Turn off extra counters for timing comparisons.");
         }
 
-        TextView help = label("Tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
+        TextView help = label("Press Back or tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
         help.setPadding(0, dp(16), 0, 0);
         col.addView(help);
 

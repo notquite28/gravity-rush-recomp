@@ -53,9 +53,10 @@ Do not use `android/package_apk.sh` to verify FPS variants. Its fallback can cop
 Build the APK on a Linux host without a game dump, private importer header, analysis sidecars, or generated shaders. The bootstrap imports your PCSA00011 01.01 dump and builds the game on the phone. It ships no Vita keys. Choose either a decrypted ZIP or a PKG and matching license.
 
 
-The regular GitHub release is `gravity-rush-bootstrap-arm64.apk`. The separate
-[Mali diagnostic preview](#mali-diagnostic-preview) is also a key-free bootstrap.
-The standard APK is for private development only.
+The regular GitHub release is `gravity-rush-bootstrap-arm64.apk`. The
+[key-free Mali diagnostic build](#mali-diagnostic-build) is available from
+source; its prerelease APKs were withdrawn. The standard APK is for private
+development only.
 
 Bootstrap 0.3.9 uses Android version code 12. Update in place with the same
 signing certificate to retain game data, saves, settings, imported drivers, and
@@ -249,18 +250,20 @@ See [measured build times and test limits](PROGRESS.md#pc-and-phone-build-times)
 
 ### Open the in-game menu
 
-Tap the **settings cog in the top-right corner**. It opens Resume, Performance
-overlay, Recenter, Share log, Share performance CSV, touch controls, Graphics &
-control settings, and Quit game. Recenter and Share log no longer have separate
-floating shortcuts.
+On the published **bootstrap 0.3.9**, tap the top-right **settings cog** or hold
+the physical **Back** button. The cog stays available even with touch controls
+hidden.
 
-The cog is always available, including on installations that previously hid the
-shortcuts. The old hide-shortcuts setting and `GR_HIDE_OVERLAY` override no longer
-hide the menu. A held physical Back button remains an alternative. Do not rely
-on holding a Back gesture with Android gesture navigation.
+In builds from the current source, press **Back once** or tap the cog. The cog
+appears only with on-screen touch controls. **Automatic** hides both when a
+gamepad is connected, and **Hidden** hides both regardless of the gamepad.
+The old `GR_HIDE_OVERLAY` override does not control the menu.
 
-Opening the menu does not restart the game. Graphics & control settings and
-Quit game ask for confirmation because progress since the last save is lost.
+The menu includes Resume, Performance overlay, Recenter, Share Log,
+Share performance CSV, touch controls, Launcher settings, and Quit game.
+
+Opening the menu does not restart the game. **Launcher settings** and **Quit
+game** ask for confirmation because progress since the last save is lost.
 
 ### Compare performance runs
 
@@ -283,16 +286,20 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 
 **GPU work** estimates how much time the frame's scene and upload timestamp intervals cover. It excludes gaps and counts overlapping intervals only once. **Queue** is the full first-to-last span, so it includes the gaps. Neither is a hardware utilization counter: individual intervals can still overlap work from earlier submissions, and neither explicitly times the swapchain blit or measures display latency. Timestamp metrics need driver support. The overlay distinguishes startup sampling, no completed sample in the window, and unavailable timing. Both values and the 1% low are recorded in the CSV.
 
-**Share performance CSV** and **Share Log** in the cog menu save timestamped
-copies to **Downloads → Gravity Rush Diagnostics** before opening Android's share
-sheet. CSV filenames include the capture mode. For a fair comparison, start each
-run at a similar battery temperature and compare the same scene at the same
-resolution, with only the frame rate or driver changed. Export each run before
-starting the next.
+In builds from the current source, **Share performance CSV** and **Share Log**
+save timestamped copies to **Downloads → Gravity Rush Diagnostics** before
+opening Android's share sheet. CSV filenames include the capture mode. For a fair
+comparison, start each run at a similar battery temperature and compare the same
+scene at the same resolution, with only the frame rate or driver changed.
+Export each run before starting the next.
 
-#### Mali diagnostic preview
+#### Mali diagnostic build
 
-Build and sign with the staged key-free kit and the preview's persistent signing
+The public prereleases were withdrawn. Stable Android bootstrap 0.3.9 does not
+include the Mali fixes. To test on a Mali device, use a new release containing
+the fixes or build this separate diagnostic package from source.
+
+Build and sign with the staged key-free kit and the diagnostic package's signing
 key. Set `out` to an existing absolute output directory and
 `diagnostic_keystore` to the preview keystore. Run from the repository root:
 

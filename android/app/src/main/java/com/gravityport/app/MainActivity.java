@@ -147,7 +147,7 @@ public class MainActivity extends NativeActivity {
     }
 
     private void updateTouchControls() {
-        if (isFinishing() || isDestroyed()) return;
+        if (!resumed || isFinishing() || isDestroyed()) return;
         String mode = touchMode();
         boolean want = mode.equals("on") || (mode.equals("auto") && !TouchControls.gamepadConnected());
         if (touchControls == null) {
@@ -162,8 +162,10 @@ public class MainActivity extends NativeActivity {
         }
         if (want) {
             if (!touchControls.isShown()) touchControls.show();
+            showOverlayControls();
         } else {
             touchControls.hide();
+            hideMenuButton();
         }
         if (padListener == null) {
             padListener = TouchControls.listen(this, () -> getWindow().getDecorView().post(this::updateTouchControls));
@@ -292,6 +294,7 @@ public class MainActivity extends NativeActivity {
         hidePerformanceOverlay();
         if (performance != null) performance.cancelShare();
         if (touchControls != null) touchControls.hide();
+        hideMenuButton();
         setGameState(false);
         super.onPause();
     }
@@ -302,13 +305,7 @@ public class MainActivity extends NativeActivity {
         hidePerformanceOverlay();
         if (performance != null) performance.close();
         unregisterDisplayRotationListener();
-        if (menuOverlayPopup != null) {
-            try {
-                menuOverlayPopup.dismiss();
-            } catch (IllegalArgumentException ignored) {
-            }
-            menuOverlayPopup = null;
-        }
+        hideMenuButton();
         super.onDestroy();
     }
 
@@ -402,9 +399,7 @@ public class MainActivity extends NativeActivity {
     }
 
     private void scheduleOverlayControls() {
-        final View decorView = getWindow().getDecorView();
-        decorView.post(this::showOverlayControls);
-        decorView.post(this::updateTouchControls);
+        getWindow().getDecorView().post(this::updateTouchControls);
     }
 
     private ImageButton makeMenuButton() {
@@ -429,7 +424,7 @@ public class MainActivity extends NativeActivity {
     }
 
     private void showOverlayControls() {
-        if (isFinishing() || isDestroyed()) {
+        if (!resumed || isFinishing() || isDestroyed() || touchControls == null || !touchControls.isShown()) {
             return;
         }
         View decorView = getWindow().getDecorView();
@@ -462,6 +457,16 @@ public class MainActivity extends NativeActivity {
         popup.showAtLocation(decorView, Gravity.TOP | Gravity.END,
                 margin + endInset, margin + topInset);
         menuOverlayPopup = popup;
+    }
+
+    private void hideMenuButton() {
+        if (menuOverlayPopup != null) {
+            try {
+                menuOverlayPopup.dismiss();
+            } catch (IllegalArgumentException ignored) {
+            }
+            menuOverlayPopup = null;
+        }
     }
 
     private void recenterGyro() {
@@ -735,7 +740,7 @@ public class MainActivity extends NativeActivity {
     }
 
     // ---------------------------------------------------------------- game menu and exit
-    /** Called from native code (any thread) when a physical Back button is held. */
+    /** Called from native code (any thread) when Back is pressed. */
     public void showGameMenu() {
         runOnUiThread(this::showGameMenuUi);
     }
