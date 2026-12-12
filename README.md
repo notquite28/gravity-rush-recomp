@@ -1,13 +1,13 @@
 # Gravity Rush static recompilation
 
 <p align="center">
-  <b>A native Android port of the PS Vita classic, with an experimental Windows build from source.</b><br>
+  <b>A native Android port of the PS Vita classic, with experimental macOS and Windows builds.</b><br>
   Android: 30/60 fps · widescreen · higher resolution · gyro · gamepad &amp; touch
 </p>
 
 <p align="center">
   <a href="PROGRESS.md"><img alt="Status: playable, in development" src="https://img.shields.io/badge/status-playable%2C%20in%20development-orange"></a>
-  <a href="#status"><img alt="Platforms: Android ARM64; experimental Windows build from source" src="https://img.shields.io/badge/platforms-Android%20ARM64%20%2F%20Windows%20experimental-blue"></a>
+  <a href="#status"><img alt="Platforms: Android ARM64; experimental Apple Silicon macOS and Windows" src="https://img.shields.io/badge/platforms-Android%20ARM64%20%2F%20macOS%20%2F%20Windows-blue"></a>
   <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0--or--later-green">
   <a href="https://playported.com/ports/3107-gravity-rush/"><img alt="Listed on PlayPorted" src="https://playported.com/badge.svg"></a>
 </p>
@@ -36,8 +36,8 @@ save APIs. It does not emulate the Vita CPU while you play.
 [The original port](https://github.com/h5nlol/GRportStaticRecomp) already provided the static recompiler, Vulkan renderer, shader translator, Android PKG importer, Windows host, and experimental 60/120 fps patches. This fork adds:
 
 - **Android frame-rate selection.** The standard APK packages distinct stock 30 fps and stage-2 60 fps binaries. The bootstrap builds both rates into one cached module with one shader cache. Choose the rate before Play; no mid-game switching.
-- **Guided setup and build transfer.** Import the game, prepare a build if needed, then play. Move a compatible compiled ZIP to another Android device to skip compilation there.
-- **In-game menu.** Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. See [how to open the menu](BUILD.md#open-the-in-game-menu) for your build.
+- **Guided setup and build transfer.** Import the game, prepare a build if needed, then play. Move a compatible compiled ZIP between your own Android devices to skip compilation there.
+- **In-game menu.** Resume, performance controls, Recenter, Share Log, touch controls, settings, and Quit. See [how to open the menu](BUILD.md#open-the-in-game-menu) for your build.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
 - **Optional performance monitor.** Turn it on from the in-game menu if you want to see FPS or record measurements. See [Diagnostics](BUILD.md#compare-performance-runs).
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
@@ -49,7 +49,7 @@ save APIs. It does not emulate the Vita CPU while you play.
 
 - The latest Android bootstrap is **0.4.0**, version code **13**. Install updates over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
-- The [experimental Apple Silicon macOS bootstrap](https://github.com/notquite28/gravity-rush-recomp/blob/588c01ee785483424c86487f7c10aeaadde1212d/BUILD.md#macos-bootstrap) lives on a separate source branch and is not part of this checkout.
+- The [experimental Apple Silicon macOS bootstrap](BUILD.md#macos-bootstrap) has reached gameplay in an unpublished local build. See the [macOS test results](PROGRESS.md#macos-bootstrap-010) for what was tested.
 - The Android bootstrap's 60 fps patch matches the two measured opening camera intervals at 30 fps. Other gameplay and cutscene timing are not covered by [that replay](meta/fps60_status.md).
 - The bootstrap caches game code and shaders separately. A [Retroid cold build](PROGRESS.md#pc-and-phone-build-times) took 15m 18s with the recipe introduced in 0.3.9. That is one device measurement, not an estimate for every phone.
 
@@ -78,6 +78,12 @@ and the EU Court of Justice's
 on video games and copy protection.
 
 The only APK intended for [GitHub Releases](https://github.com/notquite28/gravity-rush-recomp/releases) is `gravity-rush-bootstrap-arm64.apk`. It includes both 30 and 60 fps modes. The standard build is for private development and is never a release download.
+
+The experimental [Apple Silicon macOS bootstrap](BUILD.md#macos-bootstrap) has a
+separate `macos-v*` release channel. Its DMG contains no game files or Vita
+keys. It can import a supported PKG and matching license or use a decrypted
+folder, and builds the game locally. See [where macOS stores game files, logs,
+and saves](BUILD.md#local-files-logs-and-saves).
 
 This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong to their respective owners. This project is not affiliated with or endorsed by Sony Interactive Entertainment.
 
@@ -209,11 +215,12 @@ up the previous save and leaves the import source untouched.
   patches change the step and rescale per-frame constants for 60 and 120 fps. Byte verification does not prove
   correct timing in other cutscenes or during gameplay.
 - **Hosts**: `android/` (Java launcher + NDK native code, AAudio, gamepad/touch/gyro, PKG import and
-  decryption of *your own* game package) and `desktop/` (SDL2, Windows).
+  decryption of *your own* game package) and `desktop/` (SDL2 on Windows and macOS).
 
 ## Building
 
-See [BUILD.md](BUILD.md) for the Android builds, experimental Windows host, and private CI workflow.
+See [BUILD.md](BUILD.md) for Android builds, the experimental Apple Silicon and
+Windows hosts, and the private Android CI workflow.
 
 ## Credits
 
@@ -232,7 +239,7 @@ debugging, and documentation. See [PROGRESS.md](PROGRESS.md) for what was tested
 | `runtime/` | Vita API reimplementation (`core`, `gxm`, `media`, `input`) |
 | `shadertool/` | GXP → SPIR-V shader translator |
 | `android/` | Android app (launcher, native host) |
-| `desktop/` | Windows host (SDL2) |
+| `desktop/` | Windows and macOS hosts; key-free macOS bootstrap |
 | `tools/`, `meta/` | Analysis tooling, frame-rate patches, status notes |
 
 ## License

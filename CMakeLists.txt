@@ -10,7 +10,7 @@
 #   runtime/<sub>        gxm / media / input: if runtime/<sub>/CMakeLists.txt exists it must define a static
 #                        library target `rt_<sub>` exporting `const RtExport rt_exports_<sub>[]`; it is linked
 #                        and RT_HAVE_<SUB> is defined for the dispatcher. Missing subsystems -> UNIMPL logs.
-#   desktop/             Windows host (SDL2 + Vulkan surface) -> grport.exe
+#   desktop/             Windows and macOS hosts (SDL2 + Vulkan surface) -> grport
 cmake_minimum_required(VERSION 3.20)
 project(grport C CXX)
 
@@ -23,7 +23,7 @@ endif()
 
 set(GR_PORT_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 get_filename_component(GR_ROOT ${GR_PORT_ROOT}/.. ABSOLUTE)
-option(GR_BUILD_DESKTOP "Build the Windows desktop host" ${WIN32})
+option(GR_BUILD_DESKTOP "Build the SDL2 desktop host" ${WIN32})
 option(GR_ANDROID_BUILD_60 "Package a separate Android stage-2 60 fps build" OFF)
 set(GR_GEN_OPT "-O1" CACHE STRING "Optimisation flags for generated code (huge TU count)")
 
@@ -43,7 +43,7 @@ add_compile_options(-fno-strict-aliasing -fwrapv -Wall -Wno-unused-function)
 include_directories(${GR_PORT_ROOT}/runtime)
 
 # ---------------- generated code ----------------
-set(GR_GEN_DIR "gen" CACHE STRING "Generated code dir: gen | gen60 | gen60s2 | gen120")
+set(GR_GEN_DIR "gen" CACHE STRING "Generated code directory (relative to the source root or absolute)")
 function(gr_add_generated_c target)
   add_library(${target} STATIC ${ARGN})
   target_compile_options(${target} PRIVATE ${GR_GEN_OPT} -w)
@@ -56,14 +56,22 @@ endfunction()
 if(GR_ANDROID_BUILD_60 AND NOT GR_GEN_DIR STREQUAL "gen")
   message(FATAL_ERROR "GR_ANDROID_BUILD_60 requires stock GR_GEN_DIR=gen")
 endif()
-file(GLOB GR_GEN_SOURCES CONFIGURE_DEPENDS ${GR_PORT_ROOT}/${GR_GEN_DIR}/*.c)
-if(EXISTS ${GR_PORT_ROOT}/${GR_GEN_DIR}/CMakeLists.txt)
-  add_subdirectory(${GR_GEN_DIR})
+get_filename_component(GR_GEN_PATH "${GR_GEN_DIR}" ABSOLUTE BASE_DIR "${GR_PORT_ROOT}")
+if(GR_BUILD_DESKTOP AND APPLE AND NOT EXISTS "${GR_GEN_PATH}/func_table.c")
+  message(FATAL_ERROR "macOS desktop build requires generated func_table.c in GR_GEN_DIR")
+endif()
+file(GLOB GR_GEN_SOURCES CONFIGURE_DEPENDS "${GR_GEN_PATH}/*.c")
+if(EXISTS "${GR_GEN_PATH}/CMakeLists.txt")
+  if(IS_ABSOLUTE "${GR_GEN_DIR}")
+    add_subdirectory("${GR_GEN_PATH}" "${CMAKE_CURRENT_BINARY_DIR}/grgen")
+  else()
+    add_subdirectory("${GR_GEN_DIR}")
+  endif()
   if(GR_MAX_GEN_JOBS)
     set_property(TARGET grgen PROPERTY JOB_POOL_COMPILE gr_gen)
   endif()
   set(GR_GEN_TARGET grgen)
-  message(STATUS "gen: using gen/CMakeLists.txt (target grgen)")
+  message(STATUS "gen: using ${GR_GEN_DIR}/CMakeLists.txt (target grgen)")
 elseif(GR_GEN_SOURCES)
   gr_add_generated_c(grgen ${GR_GEN_SOURCES})
   set(GR_GEN_TARGET grgen)
@@ -131,22 +139,33 @@ target_link_libraries(rt_core PUBLIC Threads::Threads m)
 
 # ---------------- desktop host ----------------
 if(GR_BUILD_DESKTOP)
-  set(SDL2_ROOT ${GR_PORT_ROOT}/third_party/SDL2-2.32.10/x86_64-w64-mingw32)
   add_executable(grport desktop/main.c desktop/platform_sdl.c)
-  target_include_directories(grport PRIVATE ${SDL2_ROOT}/include/SDL2)
   target_compile_definitions(grport PRIVATE
     GR_DEFAULT_APP_ROOT="${GR_ROOT}/vita/ux0/app/PCSA00011"
     GR_DEFAULT_EBOOT="${GR_ROOT}/reverse/PCSA00011/eboot.bin.elf"
     GR_DEFAULT_META="${GR_PORT_ROOT}/meta"
     GR_DEFAULT_DATA="${CMAKE_BINARY_DIR}/data")
-  # whole-archive so every subsystem's export table and all generated functions are kept
-  target_link_libraries(grport PRIVATE
-    -Wl,--whole-archive rt_core ${GR_SUBSYS_LIBS} -Wl,--no-whole-archive
-    ${GR_GEN_TARGET}
-    ${SDL2_ROOT}/lib/libSDL2.dll.a)
   if(WIN32)
+    set(SDL2_ROOT ${GR_PORT_ROOT}/third_party/SDL2-2.32.10/x86_64-w64-mingw32)
+    target_include_directories(grport PRIVATE ${SDL2_ROOT}/include/SDL2)
+    # Keep every subsystem's export table.
+    target_link_libraries(grport PRIVATE
+      -Wl,--whole-archive rt_core ${GR_SUBSYS_LIBS} -Wl,--no-whole-archive
+      ${GR_GEN_TARGET} ${SDL2_ROOT}/lib/libSDL2.dll.a)
     target_link_libraries(grport PRIVATE -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
     add_custom_command(TARGET grport POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDL2_ROOT}/bin/SDL2.dll $<TARGET_FILE_DIR:grport>)
+  elseif(APPLE)
+    if(CMAKE_VERSION VERSION_LESS 3.24)
+      message(FATAL_ERROR "macOS desktop build requires CMake 3.24 or newer")
+    endif()
+    find_package(SDL2 2.32 CONFIG REQUIRED)
+    target_include_directories(grport PRIVATE ${GR_PORT_ROOT}/third_party/Vulkan-Headers/include)
+    foreach(lib IN ITEMS rt_core ${GR_SUBSYS_LIBS})
+      target_link_libraries(grport PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${lib}>")
+    endforeach()
+    target_link_libraries(grport PRIVATE ${GR_GEN_TARGET} SDL2::SDL2)
+  else()
+    message(FATAL_ERROR "GR_BUILD_DESKTOP supports Windows and macOS")
   endif()
 endif()

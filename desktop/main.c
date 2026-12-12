@@ -1,4 +1,4 @@
-/* main.c — Windows desktop host: grport.exe [--app DIR] [--eboot ELF] [--data DIR] [--meta DIR] [--scale N]
+/* main.c — desktop host: grport [--app DIR] [--eboot ELF] [--data DIR] [--meta DIR] [--scale N]
  * Defaults come from CMake (GR_DEFAULT_*) and can be overridden by env GR_APP_ROOT / GR_EBOOT /
  * GR_DATA_ROOT / GR_META_DIR. */
 #include <stdio.h>

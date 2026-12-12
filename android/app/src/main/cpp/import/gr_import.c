@@ -748,10 +748,10 @@ int gr_import_run(const GrImportParams *p, char *msg, size_t msg_cap) {
 
     /* pass 1: version check material */
     if ((rc = pkg_extract(c, 1))) goto cleanup;
+    if (report(c, GR_PH_DECRYPT, 0, 0, "eboot.bin")) { rc = fail(c, GR_ERR_CANCELLED, "Cancelled."); goto cleanup; }
     if ((rc = pfs_parse_filesdb(c))) goto cleanup;
     if ((rc = pfs_parse_unicv(c))) goto cleanup;
     {
-        c->dec_total = 1;   /* only the eboot for now; the real total is set below */
         if ((rc = pfs_decrypt_file(c, "eboot.bin"))) goto cleanup;
         char ep[1200];
         snprintf(ep, sizeof ep, "%s/eboot.bin", c->stage);

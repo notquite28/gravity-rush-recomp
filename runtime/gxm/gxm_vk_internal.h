@@ -87,6 +87,7 @@ struct VkS {
     VkInstance inst = VK_NULL_HANDLE; VkPhysicalDevice phys = VK_NULL_HANDLE; VkDevice dev = VK_NULL_HANDLE; VkQueue queue = VK_NULL_HANDLE; uint32_t qfam = 0;
     VkSurfaceKHR surf = VK_NULL_HANDLE; VkPhysicalDeviceProperties props{}; VkPhysicalDeviceMemoryProperties mem{};
     VkPhysicalDeviceFeatures feats{}; bool have_clip_distance = false, have_fill_nonsolid = false, have_mirror_clamp = false, have_fmt_list = false;
+    bool have_triangle_fans = true;
     bool headless = false;
     bool mali_diag = false;           /* boot option, set before renderer threads start */
     int fbf_mode = 2;                 /* framebuffer fetch path: 1 = rasterization-order attachment access, 2 = self-dependency + by-region barrier */

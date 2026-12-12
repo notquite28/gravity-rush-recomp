@@ -1365,6 +1365,16 @@ static Scene::Rc draw_rect(const Ctx &c, const XMap &xm) {
     r.x0 = std::max(r.x0, sx0); r.y0 = std::max(r.y0, sy0); r.x1 = std::min(r.x1, sx1); r.y1 = std::min(r.y1, sy1);
     return r;
 }
+template<size_t IndexSize>
+static void expand_triangle_fan(uint8_t *out, const uint8_t *in, uint32_t count) {
+    // (i+1, i+2, 0) preserves both winding and Vulkan's first provoking vertex.
+    const uint8_t *edge = in + IndexSize;
+    for (uint32_t i = 2; i < count; i++, edge += IndexSize, out += 3 * IndexSize) {
+        memcpy(out, edge, 2 * IndexSize);
+        memcpy(out + 2 * IndexSize, in, IndexSize);
+    }
+}
+
 static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_t count) {
     uint64_t ta0 = g_ubstat ? rt_time_us() : 0;
     if (!S.active) { TRACE("draw: not in scene"); return GXM_ERR_NOT_WITHIN_SCENE; }
@@ -1428,6 +1438,9 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         }
     }
     if (g_ubstat) { static std::atomic<uint64_t> au{0}, an{0}; au += rt_time_us() - ta0; if ((++an % 200000) == 0) GXM_LOGI("prestat: xmap+hazard avg %.2fus", (double)au / an); }
+    const bool lower_fan = prim == GXM_PRIM_TRIANGLE_FAN && !V.have_triangle_fans;
+    const bool expand_fan = lower_fan && count >= 3;
+    const uint64_t draw_count = expand_fan ? (count - 2) * uint64_t{3} : count;
     for (int attempt = 0; attempt < 2; attempt++) {
         Slot &sl = V.slots[g_cur_slot];
         const bool idx32 = (idxfmt == GXM_INDEX_U32);
@@ -1439,9 +1452,13 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
 
         /* --- ring data: indices, streams, uniforms --- */
         uint64_t off_idx = 0, off_vb[GXM_MAX_STREAMS] = { 0 };
-        uint8_t *p = vkc_ring_alloc((uint64_t)count * isz, 4, &off_idx);
+        uint8_t *p = vkc_ring_alloc(draw_count * isz, 4, &off_idx);
         bool ok = p != nullptr;
-        if (ok) memcpy(p, ip, (size_t)count * isz);
+        if (ok) {
+            if (!expand_fan) memcpy(p, ip, (size_t)count * isz);
+            else if (idx32) expand_triangle_fan<4>(p, ip, count);
+            else expand_triangle_fan<2>(p, ip, count);
+        }
         VkBuffer vbufs[GXM_MAX_STREAMS]; VkDeviceSize voffs[GXM_MAX_STREAMS]; uint32_t first_binding = 0, nb = 0; (void)first_binding;
         VkBuffer vbl[GXM_MAX_STREAMS]; VkDeviceSize vol[GXM_MAX_STREAMS]; uint32_t vbind[GXM_MAX_STREAMS]; uint32_t nvb = 0;
         for (auto &b : vp->binds) {
@@ -1491,7 +1508,7 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             GXM_LOGW("draw skipped: ring/descriptor exhaustion"); return GXM_OK;
         }
         uint64_t sg3 = pnow();
-        VkPipeline pipe = get_pipeline(c, prim, fp_on, fetch);
+        VkPipeline pipe = get_pipeline(c, lower_fan ? GXM_PRIM_TRIANGLES : prim, fp_on, fetch);
         if (!pipe) return GXM_OK;
         VkCommandBuffer cb = sl.cb;
         if (!S.dset0) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 0, 1, &V.dset0, 0, nullptr); S.dset0 = true; }
@@ -1575,7 +1592,7 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             for (auto &at : vprog->attrs) TRACE("   prog attr %s res=%u loc=%u comps=%u ptype=%u", at.name.c_str(), at.resource_index, at.location, at.comps, at.ptype);
         }
         { uint64_t sg4 = pnow(); g_prof.s_pipe += pd(sg3, sg4); g_prof.s_rec += pd(sg3, sg4); }
-        vkCmdDrawIndexed(cb, count, 1, 0, -(int32_t)mn, 0);
+        vkCmdDrawIndexed(cb, (uint32_t)draw_count, 1, 0, -(int32_t)mn, 0);
         S.draws++; S.pass_draws++; g_prof.draws++;
         return GXM_OK;
     }

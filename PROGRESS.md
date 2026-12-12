@@ -2,6 +2,25 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## macOS bootstrap 0.1.0
+
+One local Apple Silicon run on 2026-12-07 used the unpublished, ad-hoc-signed
+candidate built from `260b8d5`. An owned PCSA00011 01.01 PKG imported
+successfully and continued through the first native build and launch.
+
+| Step | Observed result |
+| --- | --- |
+| PKG import | Executable verification logged no percentage. The importer returned `result 0: OK` after about 9 seconds, excluding the preceding source downloads and importer build. |
+| First build | The recompiler reported 21,114 functions, three unsupported instructions, and one unresolved item. All 617 shaders translated and validated, and `grport` linked and passed the arm64 check. |
+| First launch | The runtime selected MoltenVK 1.4.2. It logged guest heap allocation warnings during gameplay and continued logging afterward. No crash appeared in the portion reviewed. |
+
+This verifies the local PKG-to-launch path, not a full playthrough, cache reuse,
+save restoration across an app replacement, or update discovery. The WSL PC
+builder and Android builds were not rerun for this candidate. Keep the draft
+unpublished until the [release checks](BUILD.md#prepare-a-macos-release-candidate)
+are complete. See [local files, logs, and saves](BUILD.md#local-files-logs-and-saves)
+for where to find diagnostics and back up saves.
+
 ## Windows desktop status
 
 The repository includes an experimental native Windows host in `desktop/`.

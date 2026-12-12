@@ -28,6 +28,7 @@ extern "C" const RtExport rt_exports_gxm[];
 /* ---------------------------------------------------------------------------------------------- */
 /* runtime stubs                                                                                   */
 uint8_t *g_mem = nullptr;
+static constexpr uint32_t GUEST_MEMORY_SIZE = 512u << 20;
 static uint32_t g_brk = 0x01000000;
 static std::mutex g_brk_mu;
 extern "C" {
@@ -42,6 +43,7 @@ uint32_t rt_galloc(uint32_t size, uint32_t align) {
     if (align < 4) align = 4; g_brk = (g_brk + align - 1) / align * align; uint32_t a = g_brk; g_brk += size; return a;
 }
 void rt_gfree(uint32_t) {}
+bool mem_is_committed(uint32_t addr) { return addr < GUEST_MEMORY_SIZE; }
 uint64_t rt_time_us(void) { static auto t0 = std::chrono::steady_clock::now(); return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(); }
 static std::vector<std::pair<RtImportFn, const char *>> g_thunks;
 uint32_t rt_make_thunk(RtImportFn fn, const char *name) { g_thunks.push_back({ fn, name }); return 0x80000000u + 4u * (uint32_t)(g_thunks.size() - 1); }
@@ -116,8 +118,8 @@ static uint32_t make_gxp(bool frag, const std::vector<PD> &ps, uint32_t default_
 }
 
 static bool copy_file(const std::string &from, const std::string &to) {
-    FILE *f = fopen(from.c_str(), "rb"); if (!f) return false; std::vector<uint8_t> d; fseek(f, 0, SEEK_END); d.resize(ftell(f)); fseek(f, 0, SEEK_SET); fread(d.data(), 1, d.size(), f); fclose(f);
-    f = fopen(to.c_str(), "wb"); if (!f) return false; fwrite(d.data(), 1, d.size(), f); fclose(f); return true;
+    std::error_code ec;
+    return std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, ec);
 }
 
 static void display_cb(GuestCtx *c) {   /* "game" display queue callback: r0 = callback data */
@@ -135,33 +137,31 @@ static void expect_px(const std::vector<uint8_t> &img, uint32_t w, int vx, int v
     if (!ok) g_fail++;
 }
 
+static void set_runtime_env(const char *name, const char *value, bool overwrite = true) {
+#ifdef _WIN32
+    // SDL_setenv writes the Win32 environment, not the CRT's getenv table.
+    if (!overwrite && getenv(name)) return;
+    int err = _putenv((std::string(name) + "=" + value).c_str());
+#else
+    int err = setenv(name, value, overwrite);
+#endif
+    if (err) { perror(name); exit(2); }
+}
+
 int main(int argc, char **argv) {
     int frames = 90; bool hold = false; const char *scale = nullptr; std::string smoke_corpus, smoke_out;
     for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]); else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = argv[++i]; else if (!strcmp(argv[i], "--hold")) hold = true; else if (!strcmp(argv[i], "--smoke") && i + 2 < argc) { smoke_corpus = argv[++i]; smoke_out = argv[++i]; } }
-    if (!smoke_out.empty()) _putenv(("GR_SHADER_DIR=" + smoke_out).c_str());
-    if (scale) _putenv((std::string("GXM_SCALE=") + scale).c_str());
-    g_mem = (uint8_t *)calloc(1, 512u << 20); g_gmem = g_mem; g_c.mem = g_mem; g_c.r[13] = rt_galloc(0x20000, 16) + 0x20000;
-    _putenv("VK_LOADER_LAYERS_DISABLE=~implicit~");
-    _putenv("GXM_ASYNC_PIPELINES=0");   /* the tests expect every pipeline to exist right after its first draw */   /* third-party implicit layers (overlays) break device enumeration on this machine */
-    if (!getenv("GXM_WRITEBACK")) _putenv("GXM_WRITEBACK=1");
-    SDL_Init(SDL_INIT_VIDEO);
+    const std::string shader_dir = smoke_corpus.empty() ? "gxm_test_data/shaders" : smoke_out;
+    set_runtime_env("GR_SHADER_DIR", shader_dir.c_str());
+    if (scale) set_runtime_env("GXM_SCALE", scale);
+    g_mem = (uint8_t *)calloc(1, GUEST_MEMORY_SIZE); g_gmem = g_mem; g_c.mem = g_mem; g_c.r[13] = rt_galloc(0x20000, 16) + 0x20000;
+    SDL_setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 1);   /* overlays can break device enumeration */
+    set_runtime_env("GXM_ASYNC_PIPELINES", "0");   /* tests need each pipeline on its first draw */
+    set_runtime_env("GXM_WRITEBACK", "1", false);
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_VIDEO) < 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 2; }
     g_win = SDL_CreateWindow("gxm_test", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
     if (!g_win) { fprintf(stderr, "window: %s\n", SDL_GetError()); return 2; }
-
-    /* programs */
-    std::vector<PD> vps = { { 0, 0, 3, 0, 11, 0, 1, 0, "aPosition" }, { 0, 0, 2, 0, 14, 0, 1, 4, "aTexcoord" }, { 1, 0, 4, 14, 0, 0, 1, 0, "uScaleOff" } };
-    std::vector<PD> fps = { { 2, 0, 0, 0, 0, 0, 1, 0, "tex0" }, { 1, 0, 4, 14, 0, 0, 1, 0, "tint" } };
-    uint32_t vgxp = make_gxp(false, vps, 4), fgxp = make_gxp(true, fps, 4), fgxp2 = make_gxp(true, fps, 4, 77);
-    {   /* install our test shaders under their hashes */
-        const GxpHeader *vh = (const GxpHeader *)(g_mem + vgxp), *fh = (const GxpHeader *)(g_mem + fgxp);
-        char vn[64], fn[64]; snprintf(vn, sizeof vn, "%016llx", (unsigned long long)gxp_hash(g_mem + vgxp, vh->size)); snprintf(fn, sizeof fn, "%016llx", (unsigned long long)gxp_hash(g_mem + fgxp, fh->size));
-        std::string dir = "gxm_test_data/shaders"; if (smoke_out.empty()) _putenv(("GR_SHADER_DIR=" + dir).c_str());
-        system("mkdir gxm_test_data 2>nul & mkdir gxm_test_data\\shaders 2>nul");
-        std::string src = TEST_SHADER_DIR;
-        { const GxpHeader *f2 = (const GxpHeader *)(g_mem + fgxp2); char n2[64]; snprintf(n2, sizeof n2, "%016llx", (unsigned long long)gxp_hash(g_mem + fgxp2, f2->size));
-          copy_file(src + "/fbfetch.frag.spv", dir + "/" + n2 + ".spv"); FILE *jf = fopen((dir + "/" + n2 + ".json").c_str(), "wb"); if (jf) { fputs("{\"stage\": \"fragment\", \"fb_fetch\": true}", jf); fclose(jf); } }
-        if (!copy_file(src + "/quad.vert.spv", dir + "/" + vn + ".spv") || !copy_file(src + "/quad.frag.spv", dir + "/" + fn + ".spv")) { fprintf(stderr, "cannot install test shaders\n"); return 2; }
-    }
 
     /* init */
     uint32_t cbthunk = rt_make_thunk(display_cb, "display_cb");
@@ -172,8 +172,6 @@ int main(int argc, char **argv) {
     uint32_t ctxp = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmCreateContext", { cp, ctxp })); uint32_t ctx = r32(ctxp);
     uint32_t rtp = rt_galloc(24, 4); for (int i = 0; i < 6; i++) w32(rtp + 4 * i, 0); w16(rtp + 4, 960); w16(rtp + 6, 544); w16(rtp + 8, 1);
     uint32_t rtout = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmCreateRenderTarget", { rtp, rtout })); uint32_t rtobj = r32(rtout);
-    uint32_t rtp2 = rt_galloc(24, 4); for (int i = 0; i < 6; i++) w32(rtp2 + 4 * i, 0); w16(rtp2 + 4, 256); w16(rtp2 + 6, 256); w16(rtp2 + 8, 1);
-    CHECK(call(g_c, "sceGxmCreateRenderTarget", { rtp2, rtout })); uint32_t rtobj2 = r32(rtout);
 
     uint32_t bufs[3], csurf[3], syncs[3];
     for (int i = 0; i < 3; i++) {
@@ -181,60 +179,13 @@ int main(int argc, char **argv) {
         CHECK(call(g_c, "sceGxmColorSurfaceInit", { csurf[i], 0, 0, 0, 0, 960, 544, 960, bufs[i] }));
         CHECK(call(g_c, "sceGxmSyncObjectCreate", { rtout })); syncs[i] = r32(rtout);
     }
-    uint32_t offbuf = rt_galloc(256 * 256 * 4, 256), offsurf = rt_galloc(48, 16);
-    CHECK(call(g_c, "sceGxmColorSurfaceInit", { offsurf, 0, 0, 0, 0, 256, 256, 256, offbuf }));
     uint32_t dsurf = rt_galloc(32, 16), dbuf = rt_galloc(960 * 544 * 4, 256);
     CHECK(call(g_c, "sceGxmDepthStencilSurfaceInit", { dsurf, 0x00044000u, 0, 960, dbuf, 0 }));
 
+    const uint16_t idx[] = { 0, 1, 2, 2, 1, 3 };
     /* shader patcher + programs */
     uint32_t pp = rt_galloc(68, 4); memset(g_mem + pp, 0, 68); uint32_t spout = rt_galloc(4, 4);
     CHECK(call(g_c, "sceGxmShaderPatcherCreate", { pp, spout })); uint32_t sp = r32(spout);
-    uint32_t vid = rt_galloc(4, 4), fid = rt_galloc(4, 4);
-    CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, vgxp, vid })); CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, fgxp, fid }));
-    uint32_t fid2 = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, fgxp2, fid2 }));
-    uint32_t attrs = rt_galloc(16, 4);   /* {stream u16, offset u16, format u8, comps u8, regIndex u16} */
-    w16(attrs, 0); w16(attrs + 2, 0); g_mem[attrs + 4] = 9; g_mem[attrs + 5] = 3; w16(attrs + 6, 0);
-    w16(attrs + 8, 0); w16(attrs + 10, 12); g_mem[attrs + 12] = 9; g_mem[attrs + 13] = 2; w16(attrs + 14, 4);
-    uint32_t stream = rt_galloc(4, 4); w16(stream, 20); w16(stream + 2, 0);
-    uint32_t vpout = rt_galloc(4, 4), fpout = rt_galloc(4, 4), fpout2 = rt_galloc(4, 4);
-    CHECK(call(g_c, "sceGxmShaderPatcherCreateVertexProgram", { sp, r32(vid), attrs, 2, stream, 1, vpout }));
-    /* blend: SRC_ALPHA / ONE_MINUS_SRC_ALPHA, mask all */
-    uint32_t bi = 0xF | (1u << 8) | (1u << 12) | (4u << 16) | (5u << 20) | (1u << 24) | (0u << 28);
-    uint32_t blend = rt_galloc(4, 4); w32(blend, bi);
-    CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, r32(fid), 1, 0, 0, vgxp, fpout }));
-    CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, r32(fid), 1, 0, blend, vgxp, fpout2 }));
-    uint32_t fpout3 = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, r32(fid2), 1, 0, 0, vgxp, fpout3 }));
-    uint32_t fprog_fetch = r32(fpout3);
-    uint32_t vprog = r32(vpout), fprog_opaque = r32(fpout), fprog_blend = r32(fpout2);
-    /* parameter queries */
-    uint32_t pcount = call(g_c, "sceGxmProgramGetParameterCount", { vgxp });
-    uint32_t pscale = call(g_c, "sceGxmProgramFindParameterByName", { vgxp, gcopy("uScaleOff", 10) });
-    uint32_t ptint = call(g_c, "sceGxmProgramFindParameterByName", { fgxp, gcopy("tint", 5) });
-    printf("vertex program: %u parameters, uScaleOff param at 0x%08x (res idx %u), default ub size %u bytes\n", pcount, pscale, call(g_c, "sceGxmProgramParameterGetResourceIndex", { pscale }), call(g_c, "sceGxmProgramGetDefaultUniformBufferSize", { vgxp }));
-    if (!pscale || !ptint) { fprintf(stderr, "param lookup failed\n"); return 3; }
-
-    /* geometry */
-    float verts[] = { -1, 1, 0.5f, 0, 0, -1, -1, 0.5f, 0, 1, 1, 1, 0.5f, 1, 0, 1, -1, 0.5f, 1, 1 };
-    uint16_t idx[] = { 0, 1, 2, 2, 1, 3 };
-    uint32_t vbuf = gcopy(verts, sizeof verts), ibuf = gcopy(idx, sizeof idx);
-
-    /* textures */
-    std::vector<uint32_t> chk(64 * 64);   /* swizzled 64x64 quadrant checker */
-    auto morton = [](uint32_t x, uint32_t y) { uint32_t r = 0; for (int b = 0; b < 6; b++) { r |= ((y >> b) & 1) << (2 * b); r |= ((x >> b) & 1) << (2 * b + 1); } return r; };
-    for (uint32_t y = 0; y < 64; y++) for (uint32_t x = 0; x < 64; x++) {
-        uint32_t col = (y < 32) ? (x < 32 ? 0xFF0000FFu : 0xFF00FF00u) : (x < 32 ? 0xFFFF0000u : 0xFFFFFFFFu);   /* ABGR: r=low byte */
-        chk[morton(x, y)] = col;
-    }
-    uint32_t texA_data = gcopy(chk.data(), (uint32_t)chk.size() * 4, 256);
-    std::vector<uint32_t> orange(16 * 16, 0xFF0080FFu); uint32_t texB_data = gcopy(orange.data(), 16 * 16 * 4, 256);
-    uint32_t texA = rt_galloc(16, 16), texB = rt_galloc(16, 16), texO = rt_galloc(16, 16);
-    CHECK(call(g_c, "sceGxmTextureInitSwizzled", { texA, texA_data, 0x0C000000u, 64, 64, 1 }));
-    CHECK(call(g_c, "sceGxmTextureInitLinear", { texB, texB_data, 0x0C000000u, 16, 16, 1 }));
-    CHECK(call(g_c, "sceGxmTextureInitLinear", { texO, offbuf, 0x0C000000u, 256, 256, 1 }));
-    CHECK(call(g_c, "sceGxmTextureSetMinFilter", { texA, 0 })); CHECK(call(g_c, "sceGxmTextureSetMagFilter", { texA, 0 }));
-    CHECK(call(g_c, "sceGxmTextureSetMagFilter", { texB, 1 })); CHECK(call(g_c, "sceGxmTextureSetMinFilter", { texB, 1 }));
-    CHECK(call(g_c, "sceGxmTextureSetMagFilter", { texO, 0 })); CHECK(call(g_c, "sceGxmTextureSetMinFilter", { texO, 0 }));
-    printf("texA: %ux%u fmt 0x%08x data 0x%08x\n", call(g_c, "sceGxmTextureGetWidth", { texA }), call(g_c, "sceGxmTextureGetHeight", { texA }), call(g_c, "sceGxmTextureGetFormat", { texA }), call(g_c, "sceGxmTextureGetData", { texA }));
 
     if (!smoke_corpus.empty()) {   /* ---- smoke test: every real shader -> load module + create pipeline + draw ---- */
         namespace fs = std::filesystem;
@@ -283,16 +234,98 @@ int main(int argc, char **argv) {
         printf("smoke: %d draws, %u pipelines created, %u failed, %d fb_fetch fragment programs, %.1fs\n", draws, tot, fail, nfetch, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         bool ok = !bad_hash && !missing && !fail && tot > 0; printf(ok ? "SMOKE PASSED\n" : "SMOKE FAILED\n"); return ok ? 0 : 1;
     }
+    /* Pixel fixtures are not used by corpus smoke. */
+    uint32_t rtp2 = rt_galloc(24, 4); for (int i = 0; i < 6; i++) w32(rtp2 + 4 * i, 0); w16(rtp2 + 4, 256); w16(rtp2 + 6, 256); w16(rtp2 + 8, 1);
+    CHECK(call(g_c, "sceGxmCreateRenderTarget", { rtp2, rtout })); uint32_t rtobj2 = r32(rtout);
+    uint32_t offbuf = rt_galloc(256 * 256 * 4, 256), offsurf = rt_galloc(48, 16);
+    CHECK(call(g_c, "sceGxmColorSurfaceInit", { offsurf, 0, 0, 0, 0, 256, 256, 256, offbuf }));
+
+    std::vector<PD> vps = { { 0, 0, 3, 0, 11, 0, 1, 0, "aPosition" }, { 0, 0, 2, 0, 14, 0, 1, 4, "aTexcoord" }, { 1, 0, 4, 14, 0, 0, 1, 0, "uScaleOff" } };
+    std::vector<PD> fps = { { 2, 0, 0, 0, 0, 0, 1, 0, "tex0" }, { 1, 0, 4, 14, 0, 0, 1, 0, "tint" } };
+    uint32_t vgxp = make_gxp(false, vps, 4), fgxp = make_gxp(true, fps, 4), fgxp2 = make_gxp(true, fps, 4, 77);
+    {   /* install our test shaders under their hashes */
+        const GxpHeader *vh = (const GxpHeader *)(g_mem + vgxp), *fh = (const GxpHeader *)(g_mem + fgxp);
+        char vn[64], fn[64]; snprintf(vn, sizeof vn, "%016llx", (unsigned long long)gxp_hash(g_mem + vgxp, vh->size)); snprintf(fn, sizeof fn, "%016llx", (unsigned long long)gxp_hash(g_mem + fgxp, fh->size));
+        std::error_code ec;
+        std::filesystem::create_directories(shader_dir, ec);
+        if (ec) { fprintf(stderr, "cannot create %s: %s\n", shader_dir.c_str(), ec.message().c_str()); return 2; }
+        std::string src = TEST_SHADER_DIR;
+        const GxpHeader *f2 = (const GxpHeader *)(g_mem + fgxp2);
+        char n2[64]; snprintf(n2, sizeof n2, "%016llx", (unsigned long long)gxp_hash(g_mem + fgxp2, f2->size));
+        if (!copy_file(src + "/quad.vert.spv", shader_dir + "/" + vn + ".spv") ||
+            !copy_file(src + "/quad.frag.spv", shader_dir + "/" + fn + ".spv") ||
+            !copy_file(src + "/fbfetch.frag.spv", shader_dir + "/" + n2 + ".spv")) {
+            fprintf(stderr, "cannot install test shaders from %s in %s\n", src.c_str(), shader_dir.c_str());
+            return 2;
+        }
+        std::string reflection = shader_dir + "/" + n2 + ".json";
+        FILE *jf = fopen(reflection.c_str(), "wb");
+        if (!jf) { perror(reflection.c_str()); return 2; }
+        int written = fputs("{\"stage\": \"fragment\", \"fb_fetch\": true}", jf);
+        if (fclose(jf) == EOF || written == EOF) { perror(reflection.c_str()); return 2; }
+    }
+
+    uint32_t vid = rt_galloc(4, 4), fid = rt_galloc(4, 4);
+    CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, vgxp, vid })); CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, fgxp, fid }));
+    uint32_t fid2 = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmShaderPatcherRegisterProgram", { sp, fgxp2, fid2 }));
+    uint32_t attrs = rt_galloc(16, 4);   /* {stream u16, offset u16, format u8, comps u8, regIndex u16} */
+    w16(attrs, 0); w16(attrs + 2, 0); g_mem[attrs + 4] = 9; g_mem[attrs + 5] = 3; w16(attrs + 6, 0);
+    w16(attrs + 8, 0); w16(attrs + 10, 12); g_mem[attrs + 12] = 9; g_mem[attrs + 13] = 2; w16(attrs + 14, 4);
+    uint32_t stream = rt_galloc(4, 4); w16(stream, 20); w16(stream + 2, 0);
+    uint32_t vpout = rt_galloc(4, 4), fpout = rt_galloc(4, 4), fpout2 = rt_galloc(4, 4);
+    CHECK(call(g_c, "sceGxmShaderPatcherCreateVertexProgram", { sp, r32(vid), attrs, 2, stream, 1, vpout }));
+    /* blend: SRC_ALPHA / ONE_MINUS_SRC_ALPHA, mask all */
+    uint32_t bi = 0xF | (1u << 8) | (1u << 12) | (4u << 16) | (5u << 20) | (1u << 24) | (0u << 28);
+    uint32_t blend = rt_galloc(4, 4); w32(blend, bi);
+    CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, r32(fid), 1, 0, 0, vgxp, fpout }));
+    CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, r32(fid), 1, 0, blend, vgxp, fpout2 }));
+    uint32_t fpout3 = rt_galloc(4, 4); CHECK(call(g_c, "sceGxmShaderPatcherCreateFragmentProgram", { sp, r32(fid2), 1, 0, 0, vgxp, fpout3 }));
+    uint32_t fprog_fetch = r32(fpout3);
+    uint32_t vprog = r32(vpout), fprog_opaque = r32(fpout), fprog_blend = r32(fpout2);
+    /* parameter queries */
+    uint32_t pcount = call(g_c, "sceGxmProgramGetParameterCount", { vgxp });
+    uint32_t pscale = call(g_c, "sceGxmProgramFindParameterByName", { vgxp, gcopy("uScaleOff", 10) });
+    uint32_t ptint = call(g_c, "sceGxmProgramFindParameterByName", { fgxp, gcopy("tint", 5) });
+    printf("vertex program: %u parameters, uScaleOff param at 0x%08x (res idx %u), default ub size %u bytes\n", pcount, pscale, call(g_c, "sceGxmProgramParameterGetResourceIndex", { pscale }), call(g_c, "sceGxmProgramGetDefaultUniformBufferSize", { vgxp }));
+    if (!pscale || !ptint) { fprintf(stderr, "param lookup failed\n"); return 3; }
+
+    /* geometry */
+    float verts[] = { -1, 1, 0.5f, 0, 0, -1, -1, 0.5f, 0, 1, 1, 1, 0.5f, 1, 0, 1, -1, 0.5f, 1, 1 };
+    const uint16_t fan16[] = { 0, 1, 3, 2 };
+    const uint32_t fan32[] = { 0, 1, 3, 2 };
+    uint32_t vbuf = gcopy(verts, sizeof verts), ibuf = gcopy(idx, sizeof idx);
+    uint32_t fanbuf16 = gcopy(fan16, sizeof fan16), fanbuf32 = gcopy(fan32, sizeof fan32);
+
+    /* textures */
+    std::vector<uint32_t> chk(64 * 64);   /* swizzled 64x64 quadrant checker */
+    auto morton = [](uint32_t x, uint32_t y) { uint32_t r = 0; for (int b = 0; b < 6; b++) { r |= ((y >> b) & 1) << (2 * b); r |= ((x >> b) & 1) << (2 * b + 1); } return r; };
+    for (uint32_t y = 0; y < 64; y++) for (uint32_t x = 0; x < 64; x++) {
+        uint32_t col = (y < 32) ? (x < 32 ? 0xFF0000FFu : 0xFF00FF00u) : (x < 32 ? 0xFFFF0000u : 0xFFFFFFFFu);   /* ABGR: r=low byte */
+        chk[morton(x, y)] = col;
+    }
+    uint32_t texA_data = gcopy(chk.data(), (uint32_t)chk.size() * 4, 256);
+    std::vector<uint32_t> orange(16 * 16, 0xFF0080FFu); uint32_t texB_data = gcopy(orange.data(), 16 * 16 * 4, 256);
+    uint32_t texA = rt_galloc(16, 16), texB = rt_galloc(16, 16), texO = rt_galloc(16, 16);
+    CHECK(call(g_c, "sceGxmTextureInitSwizzled", { texA, texA_data, 0x0C000000u, 64, 64, 1 }));
+    CHECK(call(g_c, "sceGxmTextureInitLinear", { texB, texB_data, 0x0C000000u, 16, 16, 1 }));
+    CHECK(call(g_c, "sceGxmTextureInitLinear", { texO, offbuf, 0x0C000000u, 256, 256, 1 }));
+    CHECK(call(g_c, "sceGxmTextureSetMinFilter", { texA, 0 })); CHECK(call(g_c, "sceGxmTextureSetMagFilter", { texA, 0 }));
+    CHECK(call(g_c, "sceGxmTextureSetMagFilter", { texB, 1 })); CHECK(call(g_c, "sceGxmTextureSetMinFilter", { texB, 1 }));
+    CHECK(call(g_c, "sceGxmTextureSetMagFilter", { texO, 0 })); CHECK(call(g_c, "sceGxmTextureSetMinFilter", { texO, 0 }));
+    printf("texA: %ux%u fmt 0x%08x data 0x%08x\n", call(g_c, "sceGxmTextureGetWidth", { texA }), call(g_c, "sceGxmTextureGetHeight", { texA }), call(g_c, "sceGxmTextureGetFormat", { texA }), call(g_c, "sceGxmTextureGetData", { texA }));
+
     uint32_t sbuf = rt_galloc(16, 4), fbuf = rt_galloc(16, 4);
     auto set_uniform = [&](uint32_t ub, uint32_t param, float a, float b, float c, float d) { float v[4] = { a, b, c, d }; return call(g_c, "sceGxmSetUniformDataF", { ub, param, 0, 4, gcopy(v, 16) }); };
-    auto draw_quad = [&](uint32_t fp, uint32_t tex, float sx, float sy, float ox, float oy, float tr, float tg, float tb, float ta) {
+    auto draw_quad = [&](uint32_t fp, uint32_t tex, float sx, float sy, float ox, float oy, float tr, float tg, float tb, float ta,
+                         uint32_t fanbuf = 0, uint32_t idxfmt = GXM_INDEX_U16) {
         uint32_t vub, fub;
         call(g_c, "sceGxmSetFragmentProgram", { ctx, fp });
         CHECK(call(g_c, "sceGxmReserveVertexDefaultUniformBuffer", { ctx, sbuf })); vub = r32(sbuf);
         CHECK(call(g_c, "sceGxmReserveFragmentDefaultUniformBuffer", { ctx, fbuf })); fub = r32(fbuf);
         CHECK(set_uniform(vub, pscale, sx, sy, ox, oy)); CHECK(set_uniform(fub, ptint, tr, tg, tb, ta));
         CHECK(call(g_c, "sceGxmSetFragmentTexture", { ctx, 0, tex }));
-        CHECK(call(g_c, "sceGxmDraw", { ctx, 0, 0, ibuf, 6 }));
+        CHECK(call(g_c, "sceGxmDraw", { ctx, fanbuf ? GXM_PRIM_TRIANGLE_FAN : GXM_PRIM_TRIANGLES,
+                                       idxfmt, fanbuf ? fanbuf : ibuf, fanbuf ? 4u : 6u }));
     };
     auto scene = [&](uint32_t rtobj_, uint32_t color, uint32_t depth, uint32_t vsync, uint32_t fsync) {
         CHECK(call(g_c, "sceGxmBeginScene", { ctx, 0, rtobj_, 0, vsync, fsync, color, depth }));
@@ -328,7 +361,7 @@ int main(int argc, char **argv) {
         /* scene 1: render-to-texture */
         scene(rtobj2, offsurf, 0, 0, 0);
         call(g_c, "sceGxmSetCullMode", { ctx, 0 });
-        draw_quad(fprog_opaque, texA, 1, 1, 0, 0, 0.5f, 0.5f, 1.0f, 1.0f);
+        draw_quad(fprog_opaque, texA, 1, 1, 0, 0, 0.5f, 0.5f, 1.0f, 1.0f, fanbuf16);
         CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, 0 }));
         /* scene 2: display buffer */
         int b = f % 3; last = bufs[b];
@@ -336,7 +369,7 @@ int main(int argc, char **argv) {
         scene(rtobj, csurf[b], dsurf, 0, syncs[b]);
         draw_quad(fprog_opaque, texB, 1, 1, 0, 0, 1, 1, 1, 1);
         float wob = 0.05f * sinf(f * 0.1f);
-        draw_quad(fprog_blend, texA, 0.5f, 0.5f, -0.5f, wob, 1, 1, 1, 1);
+        draw_quad(fprog_blend, texA, 0.5f, 0.5f, -0.5f, wob, 1, 1, 1, 1, fanbuf32, GXM_INDEX_U32);
         draw_quad(fprog_blend, texO, 0.5f, 0.5f, 0.5f, -wob, 1, 1, 1, 1);
         draw_quad(fprog_fetch, texA, 0.25f, 0.25f, 0.0f, 0.75f, 1, 1, 1, 1);   /* programmable blending over the orange background */
         CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, nstruct }));

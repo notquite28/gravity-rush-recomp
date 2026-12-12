@@ -796,8 +796,6 @@ public class LauncherActivity extends Activity {
         col.addView(tiltLabel);
         col.addView(tilt);
 
-        hint(col, "Tap the settings cog at the top-right in game for Recenter, Share log, performance controls, and settings.");
-
         col = settingsPanel(pages);
         LinearLayout data = col;
         col = card(data);

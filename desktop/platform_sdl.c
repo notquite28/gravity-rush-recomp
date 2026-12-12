@@ -1,10 +1,15 @@
-/* platform_sdl.c — Windows desktop implementation of runtime/platform.h on SDL2.
+/* platform_sdl.c — desktop implementation of runtime/platform.h on SDL2.
  * Keyboard: arrows = D-pad, WASD = left stick, TFGH = right stick, K cross, L circle, J square,
  * I triangle, Q L, E R, Enter start, Backspace select. Mouse: left button = front touch,
  * right button held + move = gyro. Gamepads: SDL GameController mapping (+ gyro/accel sensors). */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <SDL_vulkan.h>
+#ifdef __APPLE__
+#include <SDL_metal.h>
+#include <vulkan/vulkan_core.h>
+#include <vulkan/vulkan_metal.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,8 +24,26 @@ static SDL_mutex *g_in_lock;
 static PlatInput g_in;
 static SDL_GameController *g_pad;
 static char g_app_root[1024], g_data_root[1024], g_meta_dir[1024];
-static const char *g_vk_exts[16]; static unsigned g_vk_count;
 static int g_mouse_gyro_dx, g_mouse_gyro_dy;
+
+#ifdef __APPLE__
+static SDL_MetalView g_metal_view;
+static const char *const g_vk_exts[] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME };
+static CAMetalLayer *g_metal_layer;
+static int g_drawable_width, g_drawable_height;
+
+static void cache_drawable_size(void) {
+    int w, h;
+    SDL_Metal_GetDrawableSize(g_win, &w, &h);
+    SDL_LockMutex(g_in_lock);
+    g_drawable_width = w;
+    g_drawable_height = h;
+    SDL_UnlockMutex(g_in_lock);
+}
+#else
+static const char *g_vk_exts[16];
+static unsigned g_vk_count;
+#endif
 
 const char *plat_app_root(void) { return g_app_root; }
 const char *plat_data_root(void) { return g_data_root; }
@@ -31,7 +54,9 @@ void plat_log(int level, const char *line) {
 }
 void plat_fatal(const char *msg) {
     fprintf(stderr, "FATAL: %s\n", msg);
+#ifndef __APPLE__
     if (!getenv("GR_NO_MSGBOX")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Gravity Rush runtime", msg, g_win);
+#endif
 }
 
 int desktop_init(const DesktopConfig *cfg) {
@@ -42,11 +67,40 @@ int desktop_init(const DesktopConfig *cfg) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_SENSOR) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+#ifdef __APPLE__
+        SDL_Quit();
+#endif
         return -1;
     }
     g_in_lock = SDL_CreateMutex();
+#ifdef __APPLE__
+    if (!g_in_lock) {
+        fprintf(stderr, "SDL_CreateMutex failed: %s\n", SDL_GetError());
+        goto fail;
+    }
+#endif
     int w = 960 * cfg->scale, h = 544 * cfg->scale;
     { const char *gw = getenv("GR_WINDOW"); int ww, hh; if (gw && sscanf(gw, "%dx%d", &ww, &hh) == 2 && ww > 64 && hh > 64) { w = ww; h = hh; } }   /* e.g. GR_WINDOW=2340x1080 to test widescreen */
+#ifdef __APPLE__
+    /* SDL checks the backend's Metal callback when creating a Metal window. */
+    g_win = SDL_CreateWindow("Gravity Rush (native)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+                             SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    if (!g_win) {
+        fprintf(stderr, "Metal window failed (requires SDL2 with Metal support): %s\n", SDL_GetError());
+        goto fail;
+    }
+    if (SDL_Vulkan_LoadLibrary(NULL) != 0) {
+        fprintf(stderr, "SDL_Vulkan_LoadLibrary failed: %s\n", SDL_GetError());
+        goto fail;
+    }
+    g_has_vulkan = 1;
+    g_metal_view = SDL_Metal_CreateView(g_win);
+    if (!g_metal_view || !(g_metal_layer = SDL_Metal_GetLayer(g_metal_view))) {
+        fprintf(stderr, "Cannot obtain the SDL Metal view/layer: %s\n", SDL_GetError());
+        goto fail;
+    }
+    cache_drawable_size();
+#else
     g_win = SDL_CreateWindow("Gravity Rush (native)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
                              SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (g_win) g_has_vulkan = 1;
@@ -59,29 +113,79 @@ int desktop_init(const DesktopConfig *cfg) {
         g_vk_count = 16;
         if (!SDL_Vulkan_GetInstanceExtensions(g_win, &g_vk_count, g_vk_exts)) g_vk_count = 0;
     }
+#endif
     memset(&g_in, 0, sizeof g_in);
     g_in.lx = g_in.ly = g_in.rx = g_in.ry = 128;
     g_in.accel[1] = -1.0f;   /* device lying flat facing the user: gravity on -y */
     return 0;
+#ifdef __APPLE__
+fail:
+    desktop_shutdown();
+    return -1;
+#endif
 }
 
 void desktop_shutdown(void) {
     if (g_pad) SDL_GameControllerClose(g_pad);
+#ifdef __APPLE__
+    if (g_metal_view) SDL_Metal_DestroyView(g_metal_view);
+#endif
     if (g_win) SDL_DestroyWindow(g_win);
+#ifdef __APPLE__
+    if (g_has_vulkan) SDL_Vulkan_UnloadLibrary();
+    if (g_in_lock) SDL_DestroyMutex(g_in_lock);
+#endif
     SDL_Quit();
 }
 
 /* ---- Vulkan ---- */
-const char *const *plat_vk_instance_extensions(uint32_t *count) { *count = g_vk_count; return g_vk_exts; }
+const char *const *plat_vk_instance_extensions(uint32_t *count) {
+#ifdef __APPLE__
+    *count = SDL_arraysize(g_vk_exts);   /* required by our vkCreateMetalSurfaceEXT path */
+#else
+    *count = g_vk_count;
+#endif
+    return g_vk_exts;
+}
 int plat_vk_create_surface(void *instance, uint64_t *out_surface) {
     if (!g_has_vulkan) return -1;
     VkSurfaceKHR s;
+#ifdef __APPLE__
+    /* Only create the Vulkan surface here; Cocoa view creation stays on the main thread. */
+    VkInstance inst = (VkInstance)instance;
+    PFN_vkGetInstanceProcAddr get_proc = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+    PFN_vkCreateMetalSurfaceEXT create_surface = get_proc ?
+        (PFN_vkCreateMetalSurfaceEXT)get_proc(inst, "vkCreateMetalSurfaceEXT") : NULL;
+    if (!create_surface) {
+        fprintf(stderr, "Vulkan loader did not expose vkCreateMetalSurfaceEXT\n");
+        return -1;
+    }
+    VkMetalSurfaceCreateInfoEXT ci = {
+        .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
+        .pLayer = g_metal_layer,
+    };
+    VkResult result = create_surface(inst, &ci, NULL, &s);
+    if (result != VK_SUCCESS) {
+        fprintf(stderr, "vkCreateMetalSurfaceEXT failed: %d\n", result);
+        return -1;
+    }
+#else
     if (!SDL_Vulkan_CreateSurface(g_win, (VkInstance)instance, &s)) { fprintf(stderr, "SDL_Vulkan_CreateSurface: %s\n", SDL_GetError()); return -1; }
+#endif
     *out_surface = (uint64_t)s;
     return 0;
 }
 void *plat_vk_get_instance_proc_addr(void) { return g_has_vulkan ? SDL_Vulkan_GetVkGetInstanceProcAddr() : NULL; }
+#ifdef __APPLE__
+void plat_get_drawable_size(int *w, int *h) {
+    SDL_LockMutex(g_in_lock);
+    *w = g_drawable_width;
+    *h = g_drawable_height;
+    SDL_UnlockMutex(g_in_lock);
+}
+#else
 void plat_get_drawable_size(int *w, int *h) { if (g_has_vulkan) SDL_Vulkan_GetDrawableSize(g_win, w, h); else SDL_GetWindowSize(g_win, w, h); }
+#endif
 int plat_surface_generation(void) { return 0; }
 
 /* ---- input ---- */
@@ -263,6 +367,9 @@ void plat_pump_events(void) {
         default: break;
         }
     }
+#ifdef __APPLE__
+    cache_drawable_size();
+#endif
     sample_input();
 }
 

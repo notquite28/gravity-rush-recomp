@@ -12,14 +12,23 @@
 
 uint8_t *g_mem;
 #define PAGE 0x1000u
+#define GUEST_SIZE 0x100000000ull
 static uint8_t *g_committed;   /* 1 bit per page would do; 1 byte per page = 1MB, simpler */
 static pthread_mutex_t g_mem_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifndef _WIN32
+static uint64_t g_host_page_mask;
+#endif
 
 bool mem_init(void) {
 #ifdef _WIN32
-    g_mem = (uint8_t *)VirtualAlloc(NULL, 0x100000000ull, MEM_RESERVE, PAGE_NOACCESS);
+    g_mem = (uint8_t *)VirtualAlloc(NULL, GUEST_SIZE, MEM_RESERVE, PAGE_NOACCESS);
 #else
-    void *p = mmap(NULL, 0x100000000ull, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    g_host_page_mask = (uint64_t)getpagesize() - 1;
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+    flags |= MAP_NORESERVE;
+#endif
+    void *p = mmap(NULL, GUEST_SIZE, PROT_NONE, flags, -1, 0);
     g_mem = (p == MAP_FAILED) ? NULL : (uint8_t *)p;
 #endif
     if (!g_mem) { RT_LOGE("mem: cannot reserve 4GB guest space"); return false; }
@@ -30,8 +39,10 @@ bool mem_init(void) {
 
 bool mem_commit(uint32_t addr, uint32_t size) {
     if (!size) return true;
+    uint64_t end = (uint64_t)addr + size;
+    if (end > GUEST_SIZE) return false;
     uint64_t a = addr & ~(uint64_t)(PAGE - 1);
-    uint64_t e = ((uint64_t)addr + size + PAGE - 1) & ~(uint64_t)(PAGE - 1);
+    uint64_t e = (end + PAGE - 1) & ~(uint64_t)(PAGE - 1);
     pthread_mutex_lock(&g_mem_lock);
     bool ok = true;
     for (uint64_t p = a; p < e;) {
@@ -39,11 +50,15 @@ bool mem_commit(uint32_t addr, uint32_t size) {
         uint64_t q = p;
         while (q < e && !g_committed[q >> 12]) q += PAGE;
 #ifdef _WIN32
-        if (!VirtualAlloc(g_mem + p, (SIZE_T)(q - p), MEM_COMMIT, PAGE_READWRITE)) ok = false;
+        bool committed = VirtualAlloc(g_mem + p, (SIZE_T)(q - p), MEM_COMMIT, PAGE_READWRITE) != NULL;
 #else
-        if (mprotect(g_mem + p, (size_t)(q - p), PROT_READ | PROT_WRITE) != 0) ok = false;
+        /* Host protection may cover neighbors; guest accounting still uses [p, q). */
+        uint64_t start = p & ~g_host_page_mask;
+        uint64_t stop = (q + g_host_page_mask) & ~g_host_page_mask;
+        bool committed = mprotect(g_mem + start, (size_t)(stop - start), PROT_READ | PROT_WRITE) == 0;
 #endif
-        if (ok) memset(g_committed + (p >> 12), 1, (size_t)((q - p) >> 12));
+        if (committed) memset(g_committed + (p >> 12), 1, (size_t)((q - p) >> 12));
+        else ok = false;
         p = q;
     }
     pthread_mutex_unlock(&g_mem_lock);

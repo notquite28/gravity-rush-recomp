@@ -1,4 +1,5 @@
 /* gxm_vk_core.cpp - Vulkan instance/device, GPU memory, ring arenas, command slots, submission + completion thread, swapchain/present. */
+#define VK_ENABLE_BETA_EXTENSIONS   /* VK_KHR_portability_subset */
 #include "gxm_vk_internal.h"
 #include "gxm_gpu_timing.h"
 
@@ -447,7 +448,27 @@ static bool create_instance() {
     uint32_t inst_ver = VK_API_VERSION_1_0; if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&inst_ver);
     if (inst_ver < VK_API_VERSION_1_1) ai.apiVersion = VK_API_VERSION_1_0;
     VkInstanceCreateInfo ci{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ci.pApplicationInfo = &ai;
-    ci.enabledExtensionCount = ext_n; ci.ppEnabledExtensionNames = plat_ext;
+    std::vector<const char *> exts;
+    if (ext_n) exts.assign(plat_ext, plat_ext + ext_n);
+    const char *portability = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+    bool enumerate_portability = std::any_of(exts.begin(), exts.end(), [portability](const char *ext) {
+        return !strcmp(ext, portability);
+    });
+    if (!enumerate_portability) {
+        uint32_t n = 0;
+        if (vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr) == VK_SUCCESS && n) {
+            std::vector<VkExtensionProperties> available(n);
+            VkResult result = vkEnumerateInstanceExtensionProperties(nullptr, &n, available.data());
+            if (result == VK_SUCCESS || result == VK_INCOMPLETE) {
+                enumerate_portability = std::any_of(available.begin(), available.begin() + n, [portability](const auto &ext) {
+                    return !strcmp(ext.extensionName, portability);
+                });
+                if (enumerate_portability) exts.push_back(portability);
+            }
+        }
+    }
+    if (enumerate_portability) ci.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    ci.enabledExtensionCount = (uint32_t)exts.size(); ci.ppEnabledExtensionNames = exts.data();
     ci.enabledLayerCount = validation ? 1 : 0; ci.ppEnabledLayerNames = validation ? &layer : nullptr;
     VkResult r = vkCreateInstance(&ci, nullptr, &V.inst);
     if (validation) {
@@ -513,6 +534,10 @@ static bool create_device(VkPhysicalDeviceDriverProperties &driver) {
         GXM_LOGI("Vulkan driver: %s (id=%d), %s", driver.driverName, (int)driver.driverID, driver.driverInfo);
     }
     std::vector<const char *> dev_exts = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    const bool have_portability = std::any_of(exts.begin(), exts.end(), [](const auto &ext) {
+        return !strcmp(ext.extensionName, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+    });
+    if (have_portability) dev_exts.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
     for (auto &x : exts) if (!strcmp(x.extensionName, "VK_KHR_sampler_mirror_clamp_to_edge")) { dev_exts.push_back("VK_KHR_sampler_mirror_clamp_to_edge"); V.have_mirror_clamp = true; }
     for (auto &x : exts) if (!strcmp(x.extensionName, "VK_KHR_image_format_list")) { dev_exts.push_back("VK_KHR_image_format_list"); V.have_fmt_list = true; }   /* lets tilers keep compression for the sRGB-view (mutable) targets */
     float prio = 1.0f;
@@ -522,10 +547,13 @@ static bool create_device(VkPhysicalDeviceDriverProperties &driver) {
     for (auto &x : exts) { if (!strcmp(x.extensionName, "VK_EXT_rasterization_order_attachment_access")) { roaa_name = "VK_EXT_rasterization_order_attachment_access"; break; } }
     if (!roaa_name) for (auto &x : exts) if (!strcmp(x.extensionName, "VK_ARM_rasterization_order_attachment_access")) roaa_name = "VK_ARM_rasterization_order_attachment_access";
     VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT roaa{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT };
-    if (roaa_name && vkGetPhysicalDeviceFeatures2) {
-        VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 }; f2.pNext = &roaa; vkGetPhysicalDeviceFeatures2(V.phys, &f2);
-        have_roaa = roaa.rasterizationOrderColorAttachmentAccess == VK_TRUE;
-    }
+    VkPhysicalDevicePortabilitySubsetFeaturesKHR portability{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR };
+    VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    if (roaa_name) f2.pNext = &roaa;
+    if (have_portability) { portability.pNext = f2.pNext; f2.pNext = &portability; }
+    if (f2.pNext && vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(V.phys, &f2);
+    V.have_triangle_fans = !have_portability || portability.triangleFans;
+    have_roaa = roaa.rasterizationOrderColorAttachmentAccess == VK_TRUE;
     const char *force = getenv("GXM_FBFETCH");   /* A = rasterization order, B = barrier */
     if (force && (force[0] == 'B' || force[0] == 'b')) have_roaa = false;
     V.fbf_mode = have_roaa ? 1 : 2;
@@ -536,6 +564,12 @@ static bool create_device(VkPhysicalDeviceDriverProperties &driver) {
     VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT roaa_en{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT };
     roaa_en.rasterizationOrderColorAttachmentAccess = VK_TRUE;
     if (have_roaa) f2en.pNext = &roaa_en;
+    VkPhysicalDevicePortabilitySubsetFeaturesKHR portability_en{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR };
+    if (have_portability && V.have_triangle_fans) {
+        portability_en.triangleFans = VK_TRUE;
+        portability_en.pNext = f2en.pNext;
+        f2en.pNext = &portability_en;
+    }
     VkDeviceCreateInfo dci{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci; dci.pNext = &f2en; dci.pEnabledFeatures = nullptr;
     dci.enabledExtensionCount = (uint32_t)dev_exts.size(); dci.ppEnabledExtensionNames = dev_exts.data();
     VkResult r = vkCreateDevice(V.phys, &dci, nullptr, &V.dev);

@@ -13,6 +13,9 @@
 #else
 #  include <signal.h>
 #  include <unistd.h>
+#  ifdef __APPLE__
+#    include <sys/ucontext.h>
+#  endif
 #endif
 
 static FILE *g_logf;
@@ -203,7 +206,9 @@ static void sig_handler(int sig, siginfo_t *si, void *uc) {
     const char *what = sig == SIGSEGV ? "SIGSEGV" : sig == SIGBUS ? "SIGBUS" : sig == SIGILL ? "SIGILL" :
                        sig == SIGFPE ? "SIGFPE" : sig == SIGABRT ? "SIGABRT" : "signal";
     void *pc = NULL;
-#if defined(__aarch64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+    pc = (void *)(uintptr_t)__darwin_arm_thread_state64_get_pc(((ucontext_t *)uc)->uc_mcontext->__ss);
+#elif defined(__aarch64__)
     pc = (void *)((ucontext_t *)uc)->uc_mcontext.pc;
 #elif defined(__x86_64__) && defined(__linux__)
     pc = (void *)((ucontext_t *)uc)->uc_mcontext.gregs[REG_RIP];

@@ -22,13 +22,15 @@ static int rd(void *ctx, uint64_t off, void *buf, size_t n) {
     return fread(buf, 1, n, f) == n ? 0 : -1;
 }
 static int prog(void *ud, int phase, uint64_t done, uint64_t total, const char *item) {
-    static int last = -1; static time_t t0;
+    static int last_phase = -1, last_pct; static time_t t0;
     if (!t0) t0 = time(NULL);
-    int pct = total ? (int)(done * 100 / total) : 0;
-    int key = phase * 1000 + pct;
-    if (key != last && (pct % 5 == 0 || done == total)) {
-        last = key;
-        fprintf(stderr, "[%4lds] phase %d  %3d%%  %s\n", (long)(time(NULL) - t0), phase, pct, item ? item : "");
+    int pct = total ? (int)(done * 100 / total) : -1;
+    if ((phase != last_phase || pct != last_pct) && (pct < 0 || pct % 5 == 0 || done == total)) {
+        last_phase = phase;
+        last_pct = pct;
+        char progress[16] = "--";
+        if (total) snprintf(progress, sizeof progress, "%d%%", pct);
+        fprintf(stderr, "[%4lds] phase %d  %4s  %s\n", (long)(time(NULL) - t0), phase, progress, item ? item : "");
     }
     return 0;
 }

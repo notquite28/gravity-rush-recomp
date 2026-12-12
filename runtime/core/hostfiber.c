@@ -38,8 +38,13 @@ void hf_asm_switch(void **save_sp, void *load_sp);
 void hf_asm_trampoline(void);
 
 #if defined(__aarch64__)
+#ifdef __APPLE__
+#define HF_ASM_ENTRY(name) ".globl _" #name "\n_" #name ":\n"
+#else
+#define HF_ASM_ENTRY(name) ".global " #name "\n.type " #name ",%function\n" #name ":\n"
+#endif
 __asm__(
-    ".text\n.global hf_asm_switch\n.type hf_asm_switch,%function\nhf_asm_switch:\n"
+    ".text\n" HF_ASM_ENTRY(hf_asm_switch)
     "  sub sp, sp, #176\n"
     "  stp x19, x20, [sp, #0]\n  stp x21, x22, [sp, #16]\n  stp x23, x24, [sp, #32]\n"
     "  stp x25, x26, [sp, #48]\n  stp x27, x28, [sp, #64]\n  stp x29, x30, [sp, #80]\n"
@@ -49,8 +54,12 @@ __asm__(
     "  ldp x25, x26, [sp, #48]\n  ldp x27, x28, [sp, #64]\n  ldp x29, x30, [sp, #80]\n"
     "  ldp d8, d9, [sp, #96]\n  ldp d10, d11, [sp, #112]\n  ldp d12, d13, [sp, #128]\n  ldp d14, d15, [sp, #144]\n"
     "  add sp, sp, #176\n  ret\n"
-    ".global hf_asm_trampoline\n.type hf_asm_trampoline,%function\nhf_asm_trampoline:\n"
+    HF_ASM_ENTRY(hf_asm_trampoline)
+#ifdef __APPLE__
+    "  stp xzr, xzr, [sp, #-16]!\n  mov x29, sp\n"   /* terminating frame record */
+#endif
     "  mov x0, x20\n  blr x19\n  brk #0\n");
+#undef HF_ASM_ENTRY
 static void *init_stack(HostFiber *f) {
     uint8_t *top = (uint8_t *)f->stack + f->size;
     top = (uint8_t *)((uintptr_t)top & ~(uintptr_t)15);

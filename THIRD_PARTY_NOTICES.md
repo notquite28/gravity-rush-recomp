@@ -54,6 +54,20 @@ The trimmed kit contains 38 NDK headers and six linker inputs, all listed and ha
 
 For a binary release, offer the matching project source and build scripts, the checksum-pinned [FAAD2 archive](https://github.com/FreewareAdvancedAudio/faad2/archive/refs/tags/2.11.4.zip), and the verified libiconv upstream source and Termux build checkout beside the APK. Retain the copied NDK notices and provenance inventory; [Android SDK terms §§3.4–3.5](https://developer.android.com/studio/terms) distinguish the open-source components from the general SDK redistribution restriction.
 
+## macOS bootstrap
+
+The disk image contains the launcher, matched build recipe, and redistributable
+Apple Silicon build tools. It does not include Apple’s Command Line Tools or SDK.
+The bootstrap provides no game data, compiled game code, translated game
+shaders, or Vita keys. At the user's request it downloads the pinned Vita3K
+sources listed in `payload.json` and derives the import bundle locally.
+
+`tools/provenance.json` in the app resources identifies the staged tool versions,
+corresponding source locations, and the minimum supported macOS version.
+Preserve `tools/licenses/` and make the matching source and build recipes
+available alongside any public image. The matching project source archive
+includes the checksum-pinned volk, Vulkan-Headers, and FAAD2 source archives.
+
 ## Derived data and attribution
 
 * **Vita3K** (https://github.com/Vita3K/Vita3K, GPL-2.0-or-later, Copyright Vita3K team):

@@ -48,7 +48,7 @@ typedef struct {
     const char *zrif;                 /* base64 zRIF string, or NULL */
     const uint8_t *rif; size_t rif_len;   /* raw .rif / work.bin (512 bytes), or NULL */
     const char *dest_root;            /* the app's files dir */
-    /* progress: phase, bytes done, bytes total, current item. Return non-zero from the callback to cancel. */
+    /* progress: phase, bytes done, bytes total (0 if unknown), current item. Return non-zero to cancel. */
     int (*progress)(void *ud, int phase, uint64_t done, uint64_t total, const char *item);
     void *ud;
 } GrImportParams;

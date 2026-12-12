@@ -483,7 +483,7 @@ static void *watchdog_main(void *arg) {
  * Every 50 ms each running guest thread is classified as: waiting (kernel object wait / delay), inside an import
  * (sceGxm*, sceDisplay*, I/O ... that blocks in our runtime), or executing recompiled guest code. Every GR_PERF seconds
  * (default 10, 0 = off) the busiest threads are logged with their host CPU usage. */
-#ifndef _WIN32
+#if defined(__linux__)
 #include <sys/resource.h>
 #define PF_MAXT 64
 typedef struct {
