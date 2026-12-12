@@ -27,7 +27,14 @@
 #define FIOS_ERROR_NOENT        0x80820005   /* = BAD_PATH; the game asserts (spins at 0x81001aa8) on anything but 5, 0xB, 0xC */
 #define FIOS_ERROR_ACCESS       0x8082000C
 
-typedef struct { int used; FILE *f; Psarc *arc; int entry; uint64_t pos, size; char path[512]; int is_mount; } FFh;
+typedef struct {
+    const char *name;
+    uint32_t size, offset, length;
+    uint8_t original[16];
+    const uint8_t *replacement;   /* NULL clears the range */
+} SplashPatch;
+
+typedef struct { int used; FILE *f; Psarc *arc; int entry; uint64_t pos, size; char path[512]; int is_mount; const SplashPatch *splash; } FFh;
 typedef struct { int used; DIR *d; Psarc *arc; char dir[512]; int idx; char host[1024]; PsarcChild *kids; int nkids; } FDh;
 typedef struct { int used; int32_t id; int64_t result; uint32_t err; } FOp;
 typedef struct { char point[256]; size_t len; Psarc *arc; int32_t fh; } FMount;
@@ -39,6 +46,39 @@ static FFh g_fh[NFH]; static FDh g_dh[NDH]; static FOp g_op[NOP];
 static FMount g_mounts[16]; static int g_nmounts;
 static pthread_mutex_t g_flock = PTHREAD_MUTEX_INITIALIZER;
 static int g_psarc_filter;
+static int g_skip_startup_splashes;
+
+/* PCSA00011 01.01: return immediately from warning() and sce_logo().
+ * The Japan Studio logo is a texture in the apple scene; clear only its
+ * pixels so the camera, fades and touch prompt still run normally. */
+static const uint8_t lua_return[] = {0x1e, 0x00, 0x80, 0x00};  /* RETURN R0 1 */
+static const SplashPatch splash_patches[] = {
+    {"lua/Game/World/Title/Setup.lua", 4677, 563, sizeof(lua_return),
+     {0x05, 0x00, 0x00, 0x00, 0x0b, 0x40, 0x40, 0x00, 0x81, 0x80, 0x00, 0x00, 0x1c, 0x80, 0x80, 0x01}, lua_return},
+    {"lua/Game/World/Title/new_game.lua", 1151, 108, sizeof(lua_return),
+     {0x05, 0x00, 0x00, 0x00, 0x0b, 0x40, 0x40, 0x00, 0x81, 0x80, 0x00, 0x00, 0x1c, 0x80, 0x80, 0x01}, lua_return},
+    {"tex/gp_m_jstudio_logo.gfx", 699392, 320, 0xaaab0,
+     {0x47, 0x58, 0x54, 0x00, 0x02, 0x00, 0x00, 0x10, 0x01, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00}, NULL},
+};
+
+static const SplashPatch *splash_patch_for(FFh *f) {
+    if (!g_skip_startup_splashes) return NULL;
+    for (size_t i = 0; i < sizeof splash_patches / sizeof splash_patches[0]; i++) {
+        const SplashPatch *p = &splash_patches[i];
+        if (f->size != p->size || psarc_find(f->arc, p->name) != f->entry) continue;
+        uint8_t original[sizeof p->original];
+        /* The texture signature is at the start of the embedded GXT header. */
+        uint32_t check_offset = p->replacement ? p->offset : p->offset - 64;
+        if (psarc_read(f->arc, f->entry, check_offset, original, sizeof original) != sizeof original ||
+            memcmp(original, p->original, sizeof original)) {
+            RT_LOGW("fios: unexpected startup splash asset %s", p->name);
+            return NULL;
+        }
+        RT_LOGI("fios: skipping startup splash in %s", p->name);
+        return p;
+    }
+    return NULL;
+}
 
 static int32_t g_op_next = 1;
 /* op handles are unique (never reused while the game might still poll an old one): slot = id % NOP */
@@ -132,6 +172,7 @@ static uint32_t open_common(const char *path, uint32_t openflags, int32_t *out_f
         int e = psarc_find(arc, inner);
         if (e < 0) { f->used = 0; RT_LOGI("fios open %s -> not in archive", path); return FIOS_ERROR_NOENT; }
         f->arc = arc; f->entry = e; f->size = psarc_size(arc, e);
+        f->splash = splash_patch_for(f);
     } else {
         int write = (openflags & 2) != 0;   /* SCE_FIOS_O_WRITE */
         const char *mode = write ? ((openflags & 0x10 /*TRUNC*/) ? "w+b" : "r+b") : "rb";
@@ -147,7 +188,21 @@ static uint32_t open_common(const char *path, uint32_t openflags, int32_t *out_f
 }
 
 static int64_t fh_pread(FFh *f, uint32_t gbuf, uint64_t len, uint64_t off) {
-    if (f->arc) return psarc_read(f->arc, f->entry, off, g_mem + gbuf, len);
+    if (f->arc) {
+        uint8_t *dst = g_mem + gbuf;
+        int64_t got = psarc_read(f->arc, f->entry, off, dst, len);
+        const SplashPatch *p = f->splash;
+        if (p && got > 0) {
+            uint64_t start = off > p->offset ? off : p->offset;
+            uint64_t end = (uint64_t)p->offset + p->length;
+            if (off + got < end) end = off + got;
+            if (end > start) {
+                if (p->replacement) memcpy(dst + (start - off), p->replacement + (start - p->offset), end - start);
+                else memset(dst + (start - off), 0, end - start);
+            }
+        }
+        return got;
+    }
 #ifdef _WIN32
     _fseeki64(f->f, (long long)off, SEEK_SET);
 #else
@@ -169,7 +224,12 @@ static int64_t fh_pwrite(FFh *f, uint32_t gbuf, uint64_t len, uint64_t off) {
 }
 
 /* ---------------- init ---------------- */
-static void f_Initialize(GuestCtx *c) { RT_LOGI("sceFiosInitialize(%08x)", ARG(0)); RET(0); }
+static void f_Initialize(GuestCtx *c) {
+    const char *skip = getenv("GR_SKIP_STARTUP_SPLASHES");
+    g_skip_startup_splashes = skip && !strcmp(skip, "1");
+    RT_LOGI("sceFiosInitialize(%08x)", ARG(0));
+    RET(0);
+}
 static void f_Terminate(GuestCtx *c) { RET(0); }
 static void f_IsInitialized(GuestCtx *c) { RET(1); }
 

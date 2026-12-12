@@ -248,6 +248,12 @@ and translates the shaders once. The phone can use that cache at either frame
 rate. A different APK can require a new cache even if the game dump is unchanged.
 See [measured build times and test limits](PROGRESS.md#pc-and-phone-build-times).
 
+### Skip startup screens
+
+Enable **Skip startup screens** in launcher settings to skip the health warning
+and the Sony Computer Entertainment and Japan Studio logos on the next Play.
+It is off by default. The apple scene and story cutscenes still play.
+
 ### Open the in-game menu
 
 On the published **bootstrap 0.3.9**, tap the top-right **settings cog** or hold

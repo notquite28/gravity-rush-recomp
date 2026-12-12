@@ -65,6 +65,7 @@ public class LauncherActivity extends Activity {
     static final String P_ASPECT_CUSTOM = "aspect_custom"; // number (w/h) or "w:h" for the custom option
     private static final String P_SETUP_COMPLETE = "setup_complete";
     static final String P_SKIP = "skip_launcher";
+    private static final String P_SKIP_STARTUP_SPLASHES = "skip_startup_splashes";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
     static final String P_STEER = "slide_steer_pct";       // gravity slide stick steering: finger travel, % of panel width (0 = off)
@@ -700,6 +701,10 @@ public class LauncherActivity extends Activity {
 
         addFrameRateSettings(card(col));
         addResolutionSettings(card(col));
+        LinearLayout startup = card(col);
+        startup.addView(section("Startup"));
+        startup.addView(toggle("Skip startup screens", P_SKIP_STARTUP_SPLASHES, false));
+        hint(startup, "Skips the health warning and studio logos. The apple scene still plays.");
         LinearLayout display = expandableCard(col, "Advanced display options");
         addAspectSettings(display);
         if (GpuDrivers.supportsCustomDrivers(this)) {
@@ -1282,6 +1287,7 @@ public class LauncherActivity extends Activity {
             sb.append("GR_ASPECT=").append(asp).append('\n');
         }
         sb.append("GR_FRAMERATE=").append(selectedFrameRate()).append('\n');
+        sb.append("GR_SKIP_STARTUP_SPLASHES=").append(prefs.getBoolean(P_SKIP_STARTUP_SPLASHES, false) ? 1 : 0).append('\n');
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
         }
