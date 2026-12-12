@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## [Android bootstrap 0.4.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.0) - 2026-12-12
+
+Android version code: `13`. Install over 0.3.9 to keep saves, settings, and
+compatible compiled builds.
 
 - An installed, compatible build takes you straight to **Ready to play**.
   Otherwise, build offline or import a compiled ZIP on **Prepare game**.
@@ -17,6 +20,9 @@
 - Choose which checkpoint **Continue** should load. Android backs up the previous save, rejects ZIPs containing more than one save, and ignores deleted-slot payloads when importing a plaintext backup.
 - **Share Log** and **Share performance CSV** save timestamped copies in **Downloads → Gravity Rush Diagnostics** before opening Android's share sheet. CSV filenames include the capture mode.
 - Press **Back** once to open the in-game menu. The cog appears only when on-screen touch controls are visible.
+- **Diagnostics** shows the current overlay selection on its button and keeps detailed logging under **Advanced troubleshooting**. **Minimal** shows FPS without recording; **Medium** and **Full** record a CSV.
+- Fixes two Vulkan presentation ordering bugs that could contribute to flicker. A fix for the reported Mali slowdown and flicker has not been confirmed on Mali hardware.
+- Adds [player troubleshooting and reporting instructions](BUILD.md#troubleshooting-and-diagnostics). Independent CSV capture and renderer experiments remain in the separate diagnostic build from source.
 
 See the [Retroid setup checks](PROGRESS.md#guided-startup-checks-on-retroid-pocket-6).
 

@@ -31,6 +31,30 @@ or cleared. No on-device game compilation ran.
 This run did not exercise a release-signed update, a cold game build, 60 fps,
 or gameplay on a custom driver.
 
+## Android diagnostics checks on Retroid Pocket 6
+
+The withdrawn `0.3.10-mali.2` preview was tested on the Retroid's Adreno GPU
+at 1080p / 60 fps with Turnip v27 R2. These were gameplay checks, not a
+controlled comparison against 0.3.9.
+
+- With overlay and recording off, the first gravity change and building landing
+  hitched, then play smoothed out. Turning on **Minimal** with recording still
+  off felt about the same.
+- With the overlay hidden, the sensors and GPU timing captures reported
+  roughly 60 FPS in most gameplay samples. Both showed an early dip in the
+  1% low, and neither recorded a pacing overflow. This doesn't identify the
+  cause of the hitches or quantify recording overhead.
+- Quick Share transferred both CSVs after a file-manager share target failed to
+  leave a visible copy in Downloads. Current source saves timestamped files
+  directly to Downloads before sharing. Export publication and failure cleanup
+  passed focused checks; the new Downloads flow hasn't been checked on-device.
+- The simplified Diagnostics menu compiled for both Android variants and passed
+  focused selection and disclosure checks. It hasn't been checked on-device.
+
+No Mali hardware was tested. [Mali stutter and flicker](https://github.com/notquite28/gravity-rush-recomp/issues/1)
+remain unverified. See [the player troubleshooting guide](BUILD.md#troubleshooting-and-diagnostics)
+for test settings and reporting instructions.
+
 ## Bootstrap 0.3.9
 
 Android version code 12. The game build shares function discovery between

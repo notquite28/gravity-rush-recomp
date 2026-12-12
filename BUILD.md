@@ -58,7 +58,7 @@ The regular GitHub release is `gravity-rush-bootstrap-arm64.apk`. The
 source; its prerelease APKs were withdrawn. The standard APK is for private
 development only.
 
-Bootstrap 0.3.9 uses Android version code 12. Update in place with the same
+Bootstrap 0.4.0 uses Android version code 13. Update in place with the same
 signing certificate to retain game data, saves, settings, imported drivers, and
 compatible cached builds. Do not uninstall or clear app data.
 
@@ -151,10 +151,10 @@ rebuilds the guest library once. If your shader cache is compatible, the
 launcher shows **Updating the game library; reusing shaders**. To skip that
 rebuild, import a compiled ZIP made with the 0.3.9 APK before pressing **Play**.
 
-Settings apply on the next **Play**. Start with 30 fps for original timing.
-If the game runs slowly, lower the internal resolution. On supported devices,
-find the GPU driver under **Graphics → Advanced display options**. For
-performance logging, open **App & help → Diagnostics**.
+Settings apply on the next **Play**. Start with 30 fps for original timing and
+keep the System driver. Diagnostics are optional; leave them at their defaults
+for normal play. If something goes wrong, see
+[Troubleshooting and diagnostics](#troubleshooting-and-diagnostics).
 
 Bootstrap 0.3.8 restores both measured in-engine opening camera intervals at
 60 fps without changing movie playback speed. The first **Play** after updating
@@ -254,7 +254,7 @@ On the published **bootstrap 0.3.9**, tap the top-right **settings cog** or hold
 the physical **Back** button. The cog stays available even with touch controls
 hidden.
 
-In builds from the current source, press **Back once** or tap the cog. The cog
+In **0.4.0**, press **Back once** or tap the cog. The cog
 appears only with on-screen touch controls. **Automatic** hides both when a
 gamepad is connected, and **Hidden** hides both regardless of the gamepad.
 The old `GR_HIDE_OVERLAY` override does not control the menu.
@@ -265,14 +265,41 @@ Share performance CSV, touch controls, Launcher settings, and Quit game.
 Opening the menu does not restart the game. **Launcher settings** and **Quit
 game** ask for confirmation because progress since the last save is lost.
 
+## Troubleshooting and diagnostics
+
+Try the matching step before changing advanced options. Keep your saves and
+installed app data.
+
+| Problem | What to try first |
+|---|---|
+| First launch is taking a long time | The first on-device build can take several minutes. Keep the launcher open while it builds. If it reports an error, save the error text rather than clearing data. |
+| Compiled build ZIP rejected | Use a trusted export made for the APK on your phone, or choose **Build on this device**. A save ZIP isn't a compiled build. See [build transfer](#move-a-compiled-build-to-another-android-device). |
+| Stutter, low frame rate, or flicker | Try **30 fps** and the **System driver**, with the overlay off. If it's still slow, lower the internal resolution. Change one setting at a time. Leave advanced troubleshooting settings at their defaults. |
+| In-game menu is missing | See [how to open the menu on your version](#open-the-in-game-menu). If on-screen controls are hidden in 0.4.0, use **Back**. |
+| Continue doesn't load imported progress | Follow the [save transfer guide](#import-and-export-saves) and keep the original backup. Report where it came from and whether the importer offered a checkpoint choice. |
+| Can't find a shared log or CSV | **0.4.0** saves a copy in **Downloads → Gravity Rush Diagnostics**. On **0.3.9**, sharing hands the file to another app; it doesn't write to Downloads by itself. If one target fails, try another and confirm the file arrived. |
+
+### Report a problem
+
+Open the in-game menu and choose **Share Log** before relaunching if you can.
+Include the app version, device and Android version, GPU driver, frame rate,
+resolution, and steps to reproduce. For a visual problem, note the checkpoint,
+what flickered, and whether it started after returning from Home. A short clip
+is optional. If the game won't start, include the exact error shown instead.
+
+Use [GitHub Issues](https://github.com/notquite28/gravity-rush-recomp/issues).
+Review attachments before posting. Don't upload game dumps, licenses, keys,
+saves, or compiled build ZIPs. A CSV isn't required unless you're comparing
+performance runs or asked to collect one.
+
 ### Compare performance runs
 
-Choose **Performance overlay** in the launcher or the in-game cog menu.
-**Minimal** shows FPS only, without GPU timing, sensor polling, or CSV
-recording. **Medium** shows 1% low, the frame-pacing graph, and thermal status.
-**Full** also shows CPU, memory, temperatures, GPU readings, and the Vulkan
-driver. Medium and Full collect the same diagnostics and CSV. Changes apply
-immediately in-game; choose **Off** to stop sampling.
+Choose **Performance overlay** in the launcher or the in-game menu.
+**Minimal** shows FPS only. **Medium** shows 1% low, the frame-pacing graph,
+and thermal status. **Full** also shows CPU, memory, temperatures, GPU readings,
+and the Vulkan driver. You can change the overlay live. With default recording,
+Medium and Full collect the same CSV; Off and Minimal don't record. The
+[Mali diagnostic build](#mali-diagnostic-build) can record separately.
 
 FPS and frame intervals come from accepted Vulkan presents, not display scanout.
 The pacing graph shows peak intervals in chronological bins, capped at 50 ms.
@@ -286,7 +313,7 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 
 **GPU work** estimates how much time the frame's scene and upload timestamp intervals cover. It excludes gaps and counts overlapping intervals only once. **Queue** is the full first-to-last span, so it includes the gaps. Neither is a hardware utilization counter: individual intervals can still overlap work from earlier submissions, and neither explicitly times the swapchain blit or measures display latency. Timestamp metrics need driver support. The overlay distinguishes startup sampling, no completed sample in the window, and unavailable timing. Both values and the 1% low are recorded in the CSV.
 
-In builds from the current source, **Share performance CSV** and **Share Log**
+In **0.4.0**, **Share performance CSV** and **Share Log**
 save timestamped copies to **Downloads → Gravity Rush Diagnostics** before
 opening Android's share sheet. CSV filenames include the capture mode. For a fair
 comparison, start each run at a similar battery temperature and compare the same
@@ -295,9 +322,11 @@ Export each run before starting the next.
 
 #### Mali diagnostic build
 
-The public prereleases were withdrawn. Stable Android bootstrap 0.3.9 does not
-include the Mali fixes. To test on a Mali device, use a new release containing
-the fixes or build this separate diagnostic package from source.
+The public prereleases were withdrawn. Start with the stable **0.4.0** APK on
+Mali; it includes the presentation fixes. Compare the same scene at 30 fps
+with the System driver and the overlay **Off**, then **Minimal**. Build the
+separate diagnostic package only if you need independent capture or renderer
+experiments.
 
 Build and sign with the staged key-free kit and the diagnostic package's signing
 key. Set `out` to an existing absolute output directory and
@@ -324,12 +353,18 @@ an update. **Gravity Rush Mali Preview** is separate from the regular bootstrap.
 An `assembleDebug` build adds `.dev` to its package ID and uses the **Gravity Rush
 Mali Dev** label.
 Import your own game and, optionally, a compatible compiled build ZIP and a save.
-In **Diagnostics**, use **Renderer experiment** to change one renderer setting
-at a time. **Performance capture** is independent of the overlay: choose
-**Off** for FPS-only text, or hide the overlay while capturing pacing, sensors,
-or GPU timestamps to CSV. These choices apply when the game restarts. Leave
-**Extra renderer counters** and **Detailed performance logging** off for timing
-comparisons. See [issue #1](https://github.com/notquite28/gravity-rush-recomp/issues/1).
+In **App & help → Diagnostics**, **Performance overlay** controls what's shown
+on screen. **Record performance CSV** controls what is saved, even with the
+overlay hidden. **Follow overlay** records only in Medium or Full; **Off**
+stops recording. The other choices record frame pacing, with optional sensors
+and GPU timing. The recording choice applies the next time you start the game.
+For a low-overhead comparison, turn recording off and compare overlay **Off**
+against **Minimal** in the same scene.
+
+**Advanced troubleshooting** contains **Renderer experiment**, **Extra renderer
+counters**, and **Detailed performance logging**. Leave these at their defaults
+for timing comparisons. When isolating a [Mali issue](https://github.com/notquite28/gravity-rush-recomp/issues/1),
+change one experiment per run.
 
 ## Manual generation and Windows
 

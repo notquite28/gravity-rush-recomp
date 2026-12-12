@@ -44,7 +44,7 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 - **Guided setup and build transfer.** Import the game, prepare a build if needed, then play. Move a compatible compiled ZIP to another Android device to skip compilation there.
 - **In-game menu.** Resume, performance controls, Recenter, Share log, touch controls, settings, and Quit. See [how to open the menu](BUILD.md#open-the-in-game-menu) for your build.
 - **Custom Adreno Vulkan drivers.** Use the System driver, import a trusted driver ZIP, or fetch the pinned Turnip v27 R2 directly from the ARM64 launcher. The choice applies to the next game launch. Logs identify the actual Vulkan driver, and pipeline caches from incompatible drivers are ignored.
-- **Performance monitoring.** Choose Off, Minimal, Medium, or Full in the launcher or in-game cog. Minimal shows FPS without recording. Medium and Full record a diagnostic CSV; Full displays CPU, memory, temperatures, GPU timings, and the active Vulkan driver.
+- **Optional performance monitor.** Turn it on from the in-game menu if you want to see FPS or record measurements. See [Diagnostics](BUILD.md#compare-performance-runs).
 - **Gameplay and rendering fixes.** The 60 fps patch preserves the airborne sideways damping needed to reach the first cutscene's next gravity volume. The renderer fixes the translucent duplicate viewport caused by a Vita 4× multisample target.
 - **On-device Android bootstrap.** Import a decrypted dump or supply your own PKG and license. For PKG import, use a local key bundle or let the app download the required Vita3K source files. Game code and shaders are built offline on the phone; the APK includes no Vita keys or prebuilt game output.
 - **Self-contained game-code discovery.** The bootstrap resolves bounded jump tables from the ELF, caps the instruction decoder cache, and finds shader data without needing Ghidra sidecars or an extracted asset archive during the build.
@@ -52,7 +52,7 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 
 ## Status
 
-- The latest Android bootstrap is **0.3.9**, version code **12**. Install updates over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
+- The latest Android bootstrap is **0.4.0**, version code **13**. Install updates over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
 - The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
 - The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. 0.3.8 restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Use 30 fps on builds through 0.3.7 to avoid the opening speedup. See [the timing investigation](meta/fps60_status.md).
@@ -72,14 +72,10 @@ This is an unofficial fan project. PlayStation, PS Vita, and Gravity Rush belong
 
 ## Quick start
 
-Install [bootstrap 0.3.9](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.3.9)
+Install [bootstrap 0.4.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.0)
 on your phone. Use `gravity-rush-bootstrap-arm64.apk` and your own copy of
 *Gravity Rush*, PCSA00011 version 01.01. Install updates over the existing
 app. Don't uninstall or clear its data.
-
-The steps below use the launcher in the current source. On the linked 0.3.9
-release, finish its setup guide first. Then press **Play** to build on the phone,
-or import a compiled ZIP under **Saves & data** before pressing **Play**.
 
 ### Phone only: build on the device
 
@@ -93,6 +89,9 @@ or import a compiled ZIP under **Saves & data** before pressing **Play**.
    setup skips this step.
 4. On **Ready to play**, press **Play**. Importing a save or choosing a GPU
    driver is optional. Switching between 30 and 60 fps reuses the same build.
+
+For your first run, use **30 fps** and the **System driver**. You can ignore
+**Diagnostics** unless you're [troubleshooting a problem](#android-troubleshooting).
 
 ### PC and phone: build on PC, then import
 
@@ -132,8 +131,7 @@ If you want to try running the game itself on Windows, use the separate
 
 ## Android updates and controls
 
-Use **App → Check for updates** on the linked 0.3.9 release, or
-**App & help → Check for updates** in builds from the current source. Confirm
+Use **App & help → Check for updates** (**App → Check for updates** on 0.3.9). Confirm
 the update in Android's installer. Bootstrap 0.3.6 and earlier users can
 download the latest APK manually and install it in place. See [Update in place](BUILD.md#update-in-place).
 
@@ -144,10 +142,9 @@ under **App & help** reopens setup without resetting your choices. Start at
 support custom GPU drivers, expand **Advanced display options** in **Graphics**
 to change drivers. Keep **System driver** unless you need a custom driver.
 
-On the published **Android bootstrap 0.3.9**, tap the top-right **settings cog**
-or hold the physical **Back** button. In builds from the current source, press
-**Back once** or use the cog when on-screen touch controls are visible.
-Returning to Launcher settings or quitting loses progress since the last save.
+Press **Back once** or use the cog when on-screen touch controls are visible.
+On **0.3.9**, tap the cog or hold the physical Back button instead. Returning to
+Launcher settings or quitting loses progress since the last save.
 
 Moving to another phone? See [how to transfer a compiled build](BUILD.md#move-a-compiled-build-to-another-android-device).
 Transfer game data and saves separately.
@@ -161,6 +158,16 @@ The [save transfer guide](BUILD.md#import-and-export-saves) shows what to copy
 from a retail Vita, Vita3K or Vita3K+, and another installation of the port.
 Choose a checkpoint when prompted, then use **Continue** in game. The app backs
 up the previous save and leaves the import source untouched.
+
+## Android troubleshooting
+
+- **Slow or flickering?** Start with 30 fps, the System driver, and the
+  performance overlay off. Lower the internal resolution if it's still slow.
+- **Can't start the game, import a build, or load a save?** See
+  [common problems and what to try first](BUILD.md#troubleshooting-and-diagnostics).
+  Don't uninstall or clear data to troubleshoot.
+- **Still stuck?** See [what to include in a report](BUILD.md#report-a-problem).
+  You don't need to turn on advanced diagnostics to file an issue.
 
 ---
 

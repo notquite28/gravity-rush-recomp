@@ -877,35 +877,45 @@ public class LauncherActivity extends Activity {
             prefs.edit().putBoolean(P_SETUP_COMPLETE, false).apply();
             showSetup();
         });
-        col = expandableCard(app, "Diagnostics");
-        TextView overlayStatus = label(PerformanceOverlay.read(prefs).label(this), 13, dim);
-        actionButton(col, getString(R.string.performance_overlay), false, () ->
-                PerformanceOverlay.choose(this, prefs, mode -> overlayStatus.setText(mode.label(this))));
-        col.addView(overlayStatus);
-        hint(col, "Minimal shows FPS only. Medium and Full record a CSV with the default capture setting.");
-        col.addView(toggle("Detailed performance logging", P_PERF, false));
-        hint(col, "Records extra display and virtual vblank logs. Leave off for normal play.");
-        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
-            LinearLayout diagnostics = col;
-            TextView experiment = label(rendererExperiment().label, 13, dim);
-            actionButton(diagnostics, "Renderer experiment (restart)", false, () -> chooseRendererExperiment(experiment));
-            diagnostics.addView(experiment);
-            TextView capture = label(PerformanceCapture.read(prefs).label(this), 13, dim);
-            actionButton(diagnostics, getString(R.string.mali_capture_title), false, () ->
-                    PerformanceCapture.choose(this, prefs, mode -> capture.setText(mode.label(this))));
-            diagnostics.addView(capture);
-            diagnostics.addView(toggle("Extra renderer counters (restart)", P_MALI_EXTRA_COUNTERS, false));
-            hint(diagnostics, "Change one setting per run. Turn off extra counters for timing comparisons.");
-        }
-
-        TextView help = label("Press Back or tap the in-game cog for settings, gyro recenter, logs, performance CSV, and quit.", 13, dim);
-        help.setPadding(0, dp(16), 0, 0);
-        col.addView(help);
+        addDiagnosticsSettings(expandableCard(app, "Diagnostics"));
 
         addSettingsNavigation(root, sv, pages);
         refreshBuildTransferButtons();
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
+    }
+
+    private void addDiagnosticsSettings(LinearLayout diagnostics) {
+        Button overlay = actionButton(diagnostics,
+                getString(R.string.menu_performance, PerformanceOverlay.read(prefs).label(this)), false, null);
+        overlay.setOnClickListener(v -> PerformanceOverlay.choose(this, prefs, mode ->
+                overlay.setText(getString(R.string.menu_performance, mode.label(this)))));
+        hint(diagnostics, "Shows stats on screen. Minimal shows FPS only. Change it live from the in-game menu.");
+
+        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
+            Button capture = actionButton(diagnostics,
+                    getString(R.string.mali_capture_selection, PerformanceCapture.read(prefs).label(this)), false, null);
+            capture.setOnClickListener(v -> PerformanceCapture.choose(this, prefs, mode ->
+                    capture.setText(getString(R.string.mali_capture_selection, mode.label(this)))));
+            hint(diagnostics, "Off never records. Follow overlay records in Medium or Full. Other modes also work with the overlay hidden. Applies next launch.");
+        } else {
+            hint(diagnostics, "Medium and Full record a CSV.");
+        }
+        hint(diagnostics, "Export logs or recorded CSVs from the in-game menu.");
+
+        boolean advancedActive = prefs.getBoolean(P_PERF, false)
+                || (BuildConfig.GR_MALI_DIAGNOSTIC && (prefs.getBoolean(P_MALI_EXTRA_COUNTERS, false)
+                        || rendererExperiment() != RendererExperiment.DEFAULT));
+        LinearLayout advanced = disclosureBody(diagnostics,
+                actionButton(diagnostics, "Advanced troubleshooting", false, null), advancedActive);
+        hint(advanced, "Leave these at their defaults for normal play and timing comparisons.");
+        if (BuildConfig.GR_MALI_DIAGNOSTIC) {
+            Button experiment = actionButton(advanced,
+                    "Renderer experiment: " + rendererExperiment().label, false, null);
+            experiment.setOnClickListener(v -> chooseRendererExperiment(experiment));
+            advanced.addView(toggle("Extra renderer counters (restart)", P_MALI_EXTRA_COUNTERS, false));
+        }
+        advanced.addView(toggle("Detailed performance logging", P_PERF, false));
     }
 
     private void removeGameFiles() {
@@ -1239,7 +1249,7 @@ public class LauncherActivity extends Activity {
         return RendererExperiment.DEFAULT;
     }
 
-    private void chooseRendererExperiment(TextView status) {
+    private void chooseRendererExperiment(Button button) {
         RendererExperiment[] options = RendererExperiment.values();
         String[] labels = new String[options.length];
         for (RendererExperiment option : options) labels[option.ordinal()] = option.label;
@@ -1248,7 +1258,7 @@ public class LauncherActivity extends Activity {
                 .setSingleChoiceItems(labels, rendererExperiment().ordinal(), (dialog, which) -> {
                     RendererExperiment next = options[which];
                     prefs.edit().putString(P_MALI_EXPERIMENT, next.id).apply();
-                    status.setText(next.label);
+                    button.setText("Renderer experiment: " + next.label);
                     dialog.dismiss();
                 })
                 .setNegativeButton(R.string.menu_cancel, null)
