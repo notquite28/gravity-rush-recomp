@@ -1,8 +1,9 @@
 # Shader ABI between the GXM runtime (runtime/gxm) and the GXP->SPIR-V translator (shadertool)
 
-Status: v1 (authoritative; the runtime implements exactly this). Vulkan 1.1 SPIR-V (1.3 max), one SPIR-V module per
-GXP program, entry point `main`, execution model Vertex or Fragment. Keep this file in sync with
-`runtime/gxm/gxm_shader.cpp` and `runtime/gxm/gxm_vk.cpp` (pipeline layout).
+Version 1. The translator emits one Vulkan 1.1 SPIR-V module per GXP program,
+with entry point `main` and execution model Vertex or Fragment. The runtime
+implementation is in [`gxm_gxp.cpp`](gxm_gxp.cpp), [`gxm_vk_core.cpp`](gxm_vk_core.cpp),
+and [`gxm_vk_draw.cpp`](gxm_vk_draw.cpp).
 
 ## 1. Identifying / loading a shader
 
@@ -11,12 +12,14 @@ GXP program, entry point `main`, execution model Vertex or Fragment. Keep this f
   (documented as "size of file, ignoring padding at the end after the parameter table").
   FNV-1a 64: `h = 0xcbf29ce484222325; for each byte b: h ^= b; h *= 0x100000001b3;` printed as 16 lowercase hex digits.
   (`<hash>` below.) The runtime logs the hash of every registered program; the translator must use the same range.
-* Files: `shadertool/out/<hash>.spv` (required, raw SPIR-V words, little endian) and `shadertool/out/<hash>.json`
-  (optional but recommended; see §7). Directory lookup order: env `GR_SHADER_DIR`, then the compile-time
-  `GXM_DEFAULT_SHADER_DIR` (= `<port>/shadertool/out`), then `<plat_data_root>/shaders`.
-* If `<hash>.spv` is missing, the runtime logs `GXM: missing shader <hash> (vertex|fragment, N params)` once and
-  substitutes a fallback shader (vertex: pass-through of attribute location 0 as position; fragment: magenta) so the
-  game keeps running. Every missing hash is appended to `<data_root>/missing_shaders.txt`.
+* Each shader has a `<hash>.spv` module (required, raw little-endian words) and
+  a `<hash>.json` reflection sidecar (see §7). The Android bootstrap sets
+  `GR_SHADER_DIR` to the prepared cache. Other builds check `GR_SHADER_DIR`,
+  the compile-time default (normally `shadertool/out`), then
+  `<plat_data_root>/shaders`.
+* If the runtime cannot load a module, it logs `missing shader <hash>`, records
+  the hash in `<data_root>/missing_shaders.txt`, and skips draws that need it.
+  There is no fallback shader.
 * Vertex and fragment modules are independent (no combined/specialised variants). Anything that depends on the *vertex
   program's* attribute formats or on blend state is done by the runtime in fixed function (see §3, §6).
 
@@ -101,7 +104,9 @@ layout(push_constant) uniform GxmPC {
 
 ## 5. What the runtime guarantees per draw
 
-Pipeline layout: set0 = {ring SSBO (vertex+fragment)}, set1 = {32 combined image samplers}, push constants 96 bytes.
+Pipeline layout: set 0 has the vertex/fragment ring SSBO; set 1 has 32 combined
+image samplers and the framebuffer-fetch input attachment at binding 32.
+Push constants occupy 96 bytes.
 Dynamic state: viewport, scissor, depth bias, stencil compare/write mask/reference, blend constants unused.
 Everything else (cull, polygon mode, depth/stencil, blend, topology, vertex layouts) is baked into pipeline objects
 cached by a state hash (+ VkPipelineCache persisted to `<data_root>/pipeline_cache.bin`).
@@ -125,19 +130,21 @@ cached by a state hash (+ VkPipelineCache persisted to `<data_root>/pipeline_cac
   "notes": "free text"
 }
 ```
-The runtime only *validates* attribute locations and sampler dims against the GXP; it logs a warning on mismatch and
-trusts the GXP. If the file is absent the runtime uses the rank rule of §3.
+The runtime derives attribute locations and sampler dimensions from GXP. It
+reads `fb_fetch` and `uniform_buffers` from the sidecar. Memory-read buffers use
+the declared `words` size; other buffers can use `used_words` to limit the copy.
+Ship the sidecar with its matching module, particularly for framebuffer fetch
+and memory-read uniform buffers.
 
 ## 8. Test shaders
 
-`runtime/gxm/test/shaders/*.vert|*.frag` are GLSL written against this ABI (compiled with the NDK's `glslc`,
-checked in as `.spv`); use them as templates for what a translated module should look like.
+`runtime/gxm/test/shaders/` contains GLSL fixtures for this ABI. Before running
+`gxm_test`, compile `quad.vert`, `quad.frag`, and `fbfetch.frag` to adjacent
+`*.spv` files. They are not checked in or built by CMake.
 
 ## 9. Implementation notes (runtime v1)
-* The `<hash>.json` sidecar is parsed only for `fb_fetch` (see section 10); everything else is derived from the GXP header.
 * Uniform array layout inside a buffer follows `sceGxmSetUniformDataF`: element stride = components*size, padded to 8 bytes for float
   parameters / 4 bytes otherwise (arrays of vec3 therefore have a 16-byte stride); scalars occupy a full 32-bit word.
-* Missing `.spv` -> draws using that program are skipped (env `GXM_SKIP_MISSING=0` still skips: no fallback module yet) and the hash is appended to `<data_root>/missing_shaders.txt`.
 * Env: `GR_SHADER_DIR`, `GXM_SCALE`/`GR_SCALE` (render scale, default 2), `GXM_VALIDATION=1`, `GXM_GPU=<index>`, `GXM_COLOR_LOAD=0` (don't load color at scene start).
 
 ## 10. Framebuffer fetch (programmable blending) - implemented
@@ -149,4 +156,4 @@ checked in as `.spv`); use them as templates for what a translated module should
   The first fb_fetch draw into a target splits the scene once (end pass, LOAD-continue in the fbf variant); afterwards the hint is remembered per target.
 * Device paths (logged at start: "framebuffer fetch path: ..."): **A** VK_EXT/ARM_rasterization_order_attachment_access when the device exposes it
   (Adreno/Mali): subpass flag + colour-blend flag, no barriers. **B** otherwise (e.g. NVIDIA): subpass self-dependency + a by-region
-  memory barrier before every fb_fetch draw. Env `GXM_FBFETCH=B` forces B. Path A has not been run on a device yet (only B tested on an RTX 3060).
+  memory barrier before every fb_fetch draw. Set `GXM_FBFETCH=B` to force path B.

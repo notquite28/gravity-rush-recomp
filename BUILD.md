@@ -17,6 +17,9 @@ See [PROGRESS.md](PROGRESS.md) for what has been tested.
 
 The APK builds have separate app IDs. The standard APK contains private material and must stay private. Only the key-free bootstrap is prepared for GitHub Releases. Drafts are not public downloads.
 
+The [experimental Apple Silicon macOS bootstrap](https://github.com/notquite28/gravity-rush-recomp/blob/588c01ee785483424c86487f7c10aeaadde1212d/BUILD.md#macos-bootstrap)
+has separate source and build instructions. The targets below are for this checkout.
+
 ## Common dependencies
 
 - Python 3, Capstone (standard CI uses 5.0.6), CMake, Ninja, and a Vulkan-capable target. For host shader generation, set `GLSLANG` to an absolute path to glslang with SPIRV-Tools support; the fallback path is a Windows executable. CI uses glslang 16.6.0.
@@ -150,11 +153,11 @@ Switching frame rates reuses the same build. On an update, the app can reuse the
 game library and shader cache separately. The output and `last-build.log`
 live under app-private `files/game-build/`.
 
-The 0.3.9 build reuses function discovery for both rates and compiles two C
-files at a time. The first **Play** after updating from 0.3.8 automatically
-rebuilds the guest library once. If your shader cache is compatible, the
-launcher shows **Updating the game library; reusing shaders**. To skip that
-rebuild, import a compiled ZIP made with the 0.3.9 APK before pressing **Play**.
+The published 0.3.9 and 0.4.0 APKs use the same game and shader cache keys.
+A compatible 0.3.9 build can still be used on 0.4.0. When updating from an older
+version, the launcher rebuilds whichever parts of the cache are incompatible.
+If only game code needs rebuilding, it shows
+**Updating the game library; reusing shaders**.
 
 Settings apply on the next **Play**. Start with 30 fps for original timing and
 keep the System driver. Diagnostics are optional; leave them at their defaults
@@ -232,8 +235,8 @@ prepare a private `.grkeys` bundle using the local Vita3K instructions above.
 Use the same trusted ARM64 bootstrap APK that you install on the phone.
 Download the source archive from [PC builder v0.1.1](https://github.com/notquite28/gravity-rush-recomp/releases/tag/pc-builder-v0.1.1),
 extract it, and run the command from its root. The builder uses the recipe in
-the APK you pass it. Both v0.1.0 and v0.1.1 pick up the faster 0.3.9 recipe
-when you pass the 0.3.9 APK.
+the APK you pass it, including the shared 30/60 fps discovery and two compiler
+workers in the published 0.4.0 APK.
 The ZIPs are for Android only. This tool does not build a Windows executable.
 
 ```sh
@@ -246,8 +249,9 @@ uv run --python 3.12 android/tools/build_bootstrap_on_pc.py \
 If you already have the decrypted files, replace `--pkg`, `--work-bin`, and
 `--keys` with `--dump /private/decrypted-game`. The tool prints separate times
 for preparing the inputs, building game code and shaders, and writing the ZIPs.
-On the phone, import `decrypted-dump.zip` using **I have a decrypted ZIP**, then
-import `compiled-build.zip` under **Saves & data** before pressing **Play**.
+On the phone, import `decrypted-dump.zip` through **Decrypted game ZIP** if
+needed. Choose **Import compiled build ZIP** on **Prepare game** or under
+**Saves & data**, then select `compiled-build.zip` before pressing **Play**.
 Keep both ZIPs and the license and key bundle private. The builder does not
 upload files or copy the keys or license into either ZIP.
 
@@ -267,14 +271,12 @@ It is not in the published 0.4.0 APK.
 
 ### Open the in-game menu
 
-On the published **bootstrap 0.3.9**, tap the top-right **settings cog** or hold
-the physical **Back** button. The cog stays available even with touch controls
-hidden.
-
-In **0.4.0**, press **Back once** or tap the cog. The cog
-appears only with on-screen touch controls. **Automatic** hides both when a
-gamepad is connected, and **Hidden** hides both regardless of the gamepad.
-The old `GR_HIDE_OVERLAY` override does not control the menu.
+In **0.4.0**, press **Back once** to open the menu. You can also tap the cog
+when on-screen touch controls are visible. **Automatic** hides the controls
+and cog when a gamepad is connected; **Hidden** hides both even without a
+gamepad. The old `GR_HIDE_OVERLAY` override does not control the menu.
+For older builds, see the
+[0.3.9 guide](https://github.com/notquite28/gravity-rush-recomp/blob/bootstrap-v0.3.9/BUILD.md#open-the-in-game-menu).
 
 The menu includes Resume, Performance overlay, Recenter, Share Log,
 Share performance CSV, touch controls, Launcher settings, and Quit game.
@@ -443,8 +445,9 @@ python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
 Set `kit`, `keystore`, and the output location to your local paths. The output
 directory must exist. The payload audit rejects unexpected files and compares
 the packaged importer byte for byte against the staged key-free library.
-Confirm package `com.gravityport.app.bootstrap`, version name `0.3.9`, version
-code `12`, ARM64 ABI, and the expected signing certificate before distributing.
+Before distributing, verify package `com.gravityport.app.bootstrap`, the
+version name and code for the intended release, the ARM64 ABI, and the
+expected signing certificate. The published 0.4.0 APK uses version code `13`.
 Compare `assets/game-build-keys.json` against the prior release before promising
 cache reuse. Verify a SHA-256 checksum after copying the final APK.
 

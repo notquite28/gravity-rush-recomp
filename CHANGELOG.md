@@ -8,6 +8,8 @@
 - Setup explains that players must supply a dump from their own legally owned
   PS Vita copy. Compiled build ZIPs are for moving builds between your own
   devices. The import dialog still warns that the ZIP contains executable code.
+- The README and build guide describe the current Android release and its
+  compatible build ZIPs. The README also discloses AI assistance in development.
 
 ## [Android bootstrap 0.4.0](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.0) - 2026-12-12
 

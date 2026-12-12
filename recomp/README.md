@@ -1,15 +1,18 @@
 # recomp — ARMv7 (Thumb-2 + ARM) -> C static recompiler
 
-`python recomp/main.py` reads `reverse/PCSA00011/eboot.bin.elf` (+ `meta/*.json` if present) and writes
-`port/gen/*.c`, `gen/func_table.c`, `gen/imports.h`. ABI: see `port/DESIGN.md` and `runtime/guest.h`.
+Run `python recomp/main.py --elf "$elf"` from the repository root with the
+absolute path to your decrypted executable. The default output is `gen/`.
+Matching analysis JSON in `meta/` is optional; use `--meta-dir` with an empty
+directory for ELF-only discovery. See [the build guide](../BUILD.md) and
+[`runtime/guest.h`](../runtime/guest.h) for the guest interface.
 
-Files (owner: core agent unless noted)
+Source files
 - `elfload.py`   ELF / module_info / imports / exports / exidx parsing
 - `discover.py`  function discovery (entry points, BL/BLX closure, exidx, data pointer scan, Ghidra JSON merge)
 - `cfg.py`       per-function decoding (capstone, IT tracking), jump tables
 - `translate.py` C emission, condition codes, IT blocks, labels, register locals, flag liveness
 - `ops_int.py`   integer instruction semantics
-- `ops_fp.py`    VFP/NEON semantics  (**owned by the FP agent**)
+- `ops_fp.py`    VFP/NEON semantics
 - `main.py`      driver
 - `test/`        differential tester (unicorn vs compiled C)
 
@@ -49,7 +52,7 @@ ops_fp.emit(insn, em) -> list[str] | None
 Core state names inside a generated function: `c` (GuestCtx*), `m` (guest mem base), `r0..r12, sp, lr`
 (locals), flags `fn fz fc fv` (locals, 0/1). VFP registers live directly in `c->vfp` (`c->vfp.s[i]`,
 `c->vfp.d[i]`, `c->vfp.f[i]`, `c->vfp.fd[i]`), FPSCR in `c->fpscr`; helpers for those belong in
-`runtime/guest_fp.h` (FP agent), which `guest.h` includes at the end if `GUEST_HAVE_FP` is defined
+`runtime/guest_fp.h`, which `guest.h` includes at the end if `GUEST_HAVE_FP` is defined
 (gen files define it).
 
 ops_fp may also expose `ops_fp.reads_flags(insn) -> bool` / `ops_fp.writes_flags(insn) -> bool`
@@ -57,7 +60,7 @@ ops_fp may also expose `ops_fp.reads_flags(insn) -> bool` / `ops_fp.writes_flags
 
 ## Usage
 ```
-python recomp/main.py                       # -> gen/gen_NNN.c, func_table.c, funcs.h, gen.h, imports.h, recomp_stats.json
+python recomp/main.py --elf "$elf"          # -> gen/gen_NNN.c, func_table.c, funcs.h, gen.h, imports.h, recomp_stats.json
 python recomp/test/build_gen.py             # compile all of gen/ with gcc (WinLibs) -> test/build/compile_status.txt
 python recomp/test/difftest.py insn --arm   # random-encoding fuzz (Thumb-2 incl. IT blocks + ARM) vs unicorn
 python recomp/test/difftest.py func --leaf-only --limit 3000   # real eboot leaf functions vs unicorn
@@ -85,8 +88,8 @@ Include paths for generated code: `-I runtime -I gen`; compile with `-fwrapv -fn
 
 ## Patch sets (60 fps)
 ```
-python recomp/main.py --patches meta/patches_60fps.json --stage 1 --out gen60     # stage 1 only
-python recomp/main.py --patches meta/patches_60fps.json --stage 2 --out gen60s2   # stage 1+2
+python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 1 --out gen60     # stage 1 only
+python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 --out gen60s2   # stage 1+2
 GR_GEN_DIR=gen60 python recomp/test/build_gen.py             # compile check of that dir
 GR_GEN_DIR=gen60 python recomp/test/difftest.py func --limit 2500
 ```

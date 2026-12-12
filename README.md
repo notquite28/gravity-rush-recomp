@@ -17,24 +17,19 @@
 ## What is this?
 
 *Gravity Rush* (2012) is a PlayStation Vita game where you play Kat, who can shift gravity and fall in any direction.
-This project makes that game run **directly on modern devices**, the way a game made for them would.
-
-Normally, playing a Vita game on a phone means an **emulator**: a program that pretends to be a Vita and
-translates the game's instructions while it runs. That costs a lot of performance.
-
-This project translates the game's original machine code ahead of time into C,
-then compiles it to run natively. The runtime replaces the Vita's graphics,
-audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
+This port translates the game's ARMv7 code to C ahead of time and compiles it
+for the host CPU. The runtime replaces the Vita's graphics, audio, input, and
+save APIs. It does not emulate the Vita CPU while you play.
 
 ## What you get
 
 | | Original PS Vita | This port |
 | :-- | :-- | :-- |
-| Frame rate | 30 fps | Stock **30 fps**, patched **60 fps**; experimental **120 fps** |
+| Frame rate | 30 fps target | Android bootstrap: **30 or 60 fps**. Experimental 120 fps patches are not shipped in the public APK. |
 | Screen | 960×544, 16:9 | Higher resolution, **widescreen** for modern phones (HUD placed at the edges) |
 | Controls | Vita buttons, touch, gyro | Bluetooth/USB **gamepads**, on-screen **touch controls**, phone **gyro** |
 | Graphics | Vita GPU | **Vulkan** (tested on Adreno 830 / Samsung Galaxy S25+, and NVIDIA on PC) |
-| Saves | Vita memory card | In-app save slots and [Android save transfer](BUILD.md#import-and-export-saves) |
+| Saves | Vita memory card | In-game saves and [Android save transfer](BUILD.md#import-and-export-saves) |
 
 ## What's different from upstream?
 
@@ -54,10 +49,9 @@ audio, controls, and save APIs. It does not emulate the Vita CPU at runtime.
 
 - The latest Android bootstrap is **0.4.0**, version code **13**. Install updates over the existing bootstrap with the same signing certificate; do not uninstall or clear data.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
-- The standard Android build packages distinct stock 30 fps and patched 60 fps libraries. An earlier 60 fps build reached control of Kat after the airborne damping fix; reaching gameplay did not establish correct cutscene timing.
-- The ARM64 bootstrap builds both rates offline and caches game code and shaders separately. 0.3.8 restores the opening camera and post-fall timing at 60 fps on the Retroid Pocket 6. Use 30 fps on builds through 0.3.7 to avoid the opening speedup. See [the timing investigation](meta/fps60_status.md).
-- 0.3.9 shortens the first build by sharing function discovery and compiling two C files at a time. The [Retroid cold build](PROGRESS.md#pc-and-phone-build-times) took 15m 18s, down from about 22m in an earlier run. The PC builder uses the same faster recipe when given the 0.3.9 APK.
-- 120 fps remains experimental and is not in either current dual-rate Android build.
+- The [experimental Apple Silicon macOS bootstrap](https://github.com/notquite28/gravity-rush-recomp/blob/588c01ee785483424c86487f7c10aeaadde1212d/BUILD.md#macos-bootstrap) lives on a separate source branch and is not part of this checkout.
+- The Android bootstrap's 60 fps patch matches the two measured opening camera intervals at 30 fps. Other gameplay and cutscene timing are not covered by [that replay](meta/fps60_status.md).
+- The bootstrap caches game code and shaders separately. A [Retroid cold build](PROGRESS.md#pc-and-phone-build-times) took 15m 18s with the recipe introduced in 0.3.9. That is one device measurement, not an estimate for every phone.
 
 See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
 See the [Android bootstrap changelog](CHANGELOG.md) for release summaries.
@@ -99,8 +93,8 @@ app. Don't uninstall or clear its data.
 1. Copy your decrypted dump ZIP to the phone, or copy your `.pkg` and matching
    `work.bin`. Open the app and choose **Decrypted game ZIP** or **PKG + license**.
 2. Select your files. For a PKG without cached keys or a local key bundle, tap
-   **Download Vita3K support and import** (**Download Vita3K sources and import**
-   on 0.3.9). See the [PKG import guide](BUILD.md#import-a-pkg-and-license) for offline options.
+   **Download Vita3K support and import**. See the
+   [PKG import guide](BUILD.md#import-a-pkg-and-license) for offline options.
 3. Tap **Build on this device** on **Prepare game**. The build runs offline
    and can take several minutes. If you already have a compatible build,
    setup skips this step.
@@ -140,8 +134,8 @@ builder does not run directly in PowerShell. WSL 2 has not been tested end to en
    If you have a `.pkg` and `work.bin` instead, see the
    [PKG command and local key setup](BUILD.md#build-the-bootstrap-cache-on-a-pc).
 3. Copy `decrypted-dump.zip` and `compiled-build.zip` from the output folder to
-   the phone. Import `decrypted-dump.zip` through **Decrypted game ZIP** (**I have
-   a decrypted ZIP** in 0.3.9). Skip this ZIP if the game data is already installed.
+   the phone. Use **Decrypted game ZIP** to import the dump if the game files
+   are not already installed.
 4. Choose **Import compiled build ZIP** on **Prepare game** or under
    **Saves & data**, then select `compiled-build.zip`. A compatible ZIP
    skips compilation on the phone. Keep both ZIPs private.
@@ -151,9 +145,9 @@ If you want to try running the game itself on Windows, use the separate
 
 ## Android updates and controls
 
-Use **App & help → Check for updates** (**App → Check for updates** on 0.3.9). Confirm
-the update in Android's installer. Bootstrap 0.3.6 and earlier users can
-download the latest APK manually and install it in place. See [Update in place](BUILD.md#update-in-place).
+Use **App & help → Check for updates** and confirm the update in Android's
+installer. If your version does not offer in-app installation, download the
+signed APK and [install it over the existing app](BUILD.md#update-in-place).
 
 The launcher has **Graphics**, **Controls**, **Saves & data**, and **App & help** tabs.
 Settings save automatically and apply on the next Play. **Run setup guide**
@@ -162,9 +156,10 @@ under **App & help** reopens setup without resetting your choices. Start at
 support custom GPU drivers, expand **Advanced display options** in **Graphics**
 to change drivers. Keep **System driver** unless you need a custom driver.
 
-Press **Back once** or use the cog when on-screen touch controls are visible.
-On **0.3.9**, tap the cog or hold the physical Back button instead. Returning to
-Launcher settings or quitting loses progress since the last save.
+Press **Back once** to open the in-game menu, or tap the cog if on-screen
+touch controls are visible. Returning to Launcher settings or quitting loses
+progress since the last save. For 0.3.9, see the
+[archived controls guide](https://github.com/notquite28/gravity-rush-recomp/blob/bootstrap-v0.3.9/BUILD.md#open-the-in-game-menu).
 
 Moving to another phone? See [how to transfer a compiled build](BUILD.md#move-a-compiled-build-to-another-android-device).
 Transfer game data and saves separately.
@@ -223,6 +218,11 @@ See [BUILD.md](BUILD.md) for the Android builds, experimental Windows host, and 
 ## Credits
 
 This repository is based on [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp), originally developed by h5nlol and upstream contributors. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency credits and licensing.
+
+### AI assistance
+
+AI coding assistants helped develop this fork, including code changes,
+debugging, and documentation. See [PROGRESS.md](PROGRESS.md) for what was tested.
 
 ## Repository layout
 

@@ -68,7 +68,8 @@ For a binary release, offer the matching project source and build scripts, the c
 
 ## Not included
 
-No Sony SDK headers, firmware, game binaries, shaders, assets, or decryption keys are included.
+This repository does not distribute Sony SDK headers, Vita firmware, game
+dumps, game licenses, Vita keys, or prebuilt game code and translated shaders.
 Users must make a dump from their own legally owned PS Vita copy where local law permits.
 See [game inputs and distribution](README.md#game-inputs-and-distribution).
 This project is not affiliated with or endorsed by Sony Interactive Entertainment.

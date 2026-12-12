@@ -1,6 +1,9 @@
 # Gravity Rush native port — Android build, test and tester guide
 
-These are historical notes for the private standard APK. For current GitHub APK installation and import instructions, see [the bootstrap guide](../BUILD.md#offline-android-bootstrap).
+These are historical notes from early standard and bootstrap builds. For
+current installation, import, and packaging instructions, use
+[the build guide](../BUILD.md). Device results and their limits are recorded
+in [PROGRESS.md](../PROGRESS.md).
 
 ## Bootstrap 0.3.6
 

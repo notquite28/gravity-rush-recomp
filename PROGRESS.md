@@ -13,6 +13,20 @@ downloadable Windows executable. To try it, follow the
 The Linux PC builder, including the WSL 2 route, produces Android import ZIPs
 only and is not the desktop host.
 
+## Bootstrap 0.4.0
+
+The [published Android 0.4.0 APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.0)
+uses version code 13 and the same game and shader cache keys as 0.3.9. The
+guided startup checks below used a separate QA app, not a signed update over
+0.3.9. The two Vulkan presentation fixes are not a confirmed fix for Mali
+stutter or flicker.
+
+The unreleased **Skip startup screens** option was checked on a local Linux
+test host at 30 fps. The default showed all three screens. With the option on,
+**Tap the Apple** appeared about ten seconds earlier, and tapping made the
+apple fall. A side-by-side Android preview installed on the Retroid; the
+startup sequence was not replayed on that preview.
+
 ## Guided startup checks on Retroid Pocket 6
 
 2026-12-11. Fresh debug bootstrap launcher installed alongside 0.3.9 as a
