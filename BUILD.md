@@ -594,6 +594,18 @@ python recomp/main.py --elf "$elf" --patches meta/patches_60fps.json --stage 2 -
 (cd shadertool && python scan.py "$elf" && GLSLANG="$glslang" python build_all.py)
 ```
 
+Run the desktop host at 60 fps with a second build tree from the stage-2 code.
+Keep the 30 fps `build` directory unchanged:
+
+```sh
+cmake -S . -B build60 -G Ninja -DCMAKE_BUILD_TYPE=Release -DGR_GEN_DIR="$PWD/gen60s2"   # plus the dependency options used for build
+cmake --build build60 --target grport
+```
+
+The launch log prints five `data patch` lines at startup. On macOS the stock
+build waits two display refreshes per frame (about 30 fps). The stage-2 build
+presents at about 60 attempts/s. Gameplay timing is not yet verified on desktop.
+
 The supported ELF contains the complete shader corpus. Check `shadertool/out/manifest.json` for a nonzero count and `translated == count`. The optional 120 fps patch output is generated when `--only-60` is omitted. Use `--meta-dir` with an empty directory to test ELF-only discovery. Keep `--only HEXADDR` output inside a scratch directory; generation removes stale chunks in the chosen output directory.
 
 On Windows, put MinGW-w64 `gcc` and `g++` on `PATH`, unpack the x86-64 SDL2
