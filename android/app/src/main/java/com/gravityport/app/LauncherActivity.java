@@ -73,6 +73,7 @@ public class LauncherActivity extends Activity {
     static final String P_SKIP = "skip_launcher";
     private static final String P_SKIP_STARTUP_SPLASHES = "skip_startup_splashes";
     private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
+    private static final String P_FULL_RENDER_AREA = "full_render_area";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -758,6 +759,11 @@ public class LauncherActivity extends Activity {
             display.addView(toggle("Turnip flicker workaround", P_TURNIP_FLUSH_ALL, false));
             hint(display, "Use only if textures flicker with a custom Turnip driver. It can lower FPS. "
                     + "Relaunch the game after changing it.");
+            if (BuildConfig.GR_A650_DIAGNOSTIC) {
+                display.addView(toggle("Full render area", P_FULL_RENDER_AREA, false));
+                hint(display, "Test for block-shaped holes on Adreno 650. Leave the Turnip flicker workaround off. "
+                        + "Relaunch the game after changing this switch.");
+            }
         }
 
         // --- controls
@@ -1518,6 +1524,9 @@ public class LauncherActivity extends Activity {
         sb.append("GR_SKIP_STARTUP_SPLASHES=").append(prefs.getBoolean(P_SKIP_STARTUP_SPLASHES, false) ? 1 : 0).append('\n');
         if (customDriver && prefs.getBoolean(P_TURNIP_FLUSH_ALL, false)) {
             sb.append("TU_DEBUG=flushall\n");
+        }
+        if (BuildConfig.GR_A650_DIAGNOSTIC && prefs.getBoolean(P_FULL_RENDER_AREA, false)) {
+            sb.append(RendererExperiment.FULL_RENDER_AREA.setting);
         }
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
