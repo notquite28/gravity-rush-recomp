@@ -73,7 +73,7 @@ public class LauncherActivity extends Activity {
     static final String P_SKIP = "skip_launcher";
     private static final String P_SKIP_STARTUP_SPLASHES = "skip_startup_splashes";
     private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
-    private static final String P_A650_PIPELINE_BARRIER = "a650_pipeline_barrier";
+    private static final String P_SPLIT_DEPTH = "preserve_split_depth";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -760,9 +760,9 @@ public class LauncherActivity extends Activity {
             hint(display, "Use only if textures flicker with a custom Turnip driver. It can lower FPS. "
                     + "Relaunch the game after changing it.");
             if (BuildConfig.GR_A650_DIAGNOSTIC) {
-                display.addView(toggle("Adreno 650 block corruption test", P_A650_PIPELINE_BARRIER, false));
-                hint(display, "For block-shaped holes with Turnip on Adreno 650. Compare the same scene with this "
-                        + "off and on. Leave the Turnip flicker workaround off and relaunch after changing this switch.");
+                display.addView(toggle("Preserve depth across passes", P_SPLIT_DEPTH, false));
+                hint(display, "Test for block-shaped holes on Adreno 650. Leave the Turnip flicker workaround off. "
+                        + "Relaunch the game after changing this switch.");
             }
         }
 
@@ -1525,8 +1525,8 @@ public class LauncherActivity extends Activity {
         if (customDriver && prefs.getBoolean(P_TURNIP_FLUSH_ALL, false)) {
             sb.append("TU_DEBUG=flushall\n");
         }
-        if (BuildConfig.GR_A650_DIAGNOSTIC && customDriver && prefs.getBoolean(P_A650_PIPELINE_BARRIER, false)) {
-            sb.append("GXM_A650_PIPELINE_BARRIER=1\n");
+        if (BuildConfig.GR_A650_DIAGNOSTIC && prefs.getBoolean(P_SPLIT_DEPTH, false)) {
+            sb.append("GXM_PRESERVE_SPLIT_DEPTH=1\n");
         }
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");

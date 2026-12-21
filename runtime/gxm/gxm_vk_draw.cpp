@@ -106,6 +106,7 @@ bool g_visforce = false;   /* debug: every visibility test reports visible */
 int g_vis_hold = getenv("GXM_VIS_HOLD") ? atoi(getenv("GXM_VIS_HOLD")) : 2;   /* visibility results: zero results are held back as visible for this many consecutive cycles after the last visible one (0 = off) */
 bool g_no_ub_extent = getenv("GXM_NO_UB_EXTENT") != nullptr;   /* debug: ignore the shader JSON used_words (compare/copy the full declared container) */
 bool g_depth_direct = true;   /* GXM_DEPTH_COPY: copy depth textures through the ring */
+bool g_preserve_split_depth = false;
 bool g_hazard_tracking = false;
 int g_ub_late = 0;   /* GXM_UB_LATE=1: count uniform buffers whose guest memory changed between the draw and the end of the pass; =2: also re-upload them (GPU-time read, as on the Vita) */
 bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sampling split only cover the rectangle of the draw that caused it (cheaper load/store on tilers) */
@@ -118,6 +119,7 @@ bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sam
 void vkd_init() {
     g_visforce = getenv("GXM_VIS_FORCE") != nullptr;
     g_depth_direct = getenv("GXM_DEPTH_COPY") == nullptr;
+    g_preserve_split_depth = env_flag("GXM_PRESERVE_SPLIT_DEPTH", false);
     g_hazard_tracking = getenv("GXM_HAZARD_TRACKING") != nullptr;
     g_color_load = env_flag("GXM_COLOR_LOAD", true);
     g_render_area = env_flag("GXM_RENDER_AREA", false); g_ub_late = getenv("GXM_UB_LATE") ? atoi(getenv("GXM_UB_LATE")) : 0;
@@ -126,6 +128,7 @@ void vkd_init() {
     GXM_LOGI("renderer boot options: GXM_VIS_FORCE=%d GXM_DEPTH_COPY=%d GXM_HAZARD_TRACKING=%d GXM_ASYNC_PIPELINES=%s GXM_RENDER_AREA=%d",
         (int)g_visforce, (int)!g_depth_direct, (int)g_hazard_tracking,
         g_pipe_async_mode < 0 ? "auto" : g_pipe_async ? "1" : "0", (int)g_render_area);
+    GXM_LOGI("Split depth/stencil preservation: enabled=%d", (int)g_preserve_split_depth);
 }
 void vkd_retire_to_slot(int slot, VkImage img, VkImageView v0, VkImageView v1, const Alloc &mem, VkBuffer buf, VkFramebuffer fb) {
     RetireItem it{}; it.img = img; it.v0 = v0; it.v1 = v1; it.mem = mem; it.buf = buf; it.fb = fb; s_retire[slot].push_back(it);
@@ -305,12 +308,6 @@ static VkRenderPass get_rp(VkFormat c, VkFormat d, int cl, int dl, bool dstore, 
         dep[2].srcStageMask = dep[2].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         dep[2].srcAccessMask = dep[2].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
         dep[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT; ci.dependencyCount = 3;
-    } else if (V.a650_pipeline_barrier) {
-        /* Hidden and visible targets share pipelines. Give both the same dependencies. */
-        dep[2].srcSubpass = dep[2].dstSubpass = 0;
-        dep[2].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        dep[2].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        dep[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT; ci.dependencyCount = 3;
     }
     VkRenderPass rp = VK_NULL_HANDLE; VKCHK(vkCreateRenderPass(V.dev, &ci, nullptr, &rp));
     s_rps[key] = rp; return rp;
@@ -469,7 +466,9 @@ static void begin_pass(bool continued, const Scene::Rc *area = nullptr) {
     }
     S.pass_id = ++V.epoch; S.pass_draws = 0; S.written.clear();
     S.fbf = col->fbf_hint;
-    S.rp = get_rp(S.cfmt, dep ? S.dfmt : VK_FORMAT_UNDEFINED, cl, dl, S.dstore, cinit, dinit, S.fbf, hidden);
+    /* The pass may split later. Store for a continuation without changing guest scene-end validity. */
+    const bool store_depth = dep && (S.dstore || g_preserve_split_depth);
+    S.rp = get_rp(S.cfmt, dep ? S.dfmt : VK_FORMAT_UNDEFINED, cl, dl, store_depth, cinit, dinit, S.fbf, hidden);
     S.att_view = col->ggamma ? col->view_srgb : col->view;
     VkImageView views[2] = { S.att_view, dep ? dep->view : VK_NULL_HANDLE };
     VkFramebufferCreateInfo fi{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO }; fi.renderPass = S.rp; fi.attachmentCount = dep ? 2 : 1; fi.pAttachments = views; fi.width = col->w; fi.height = col->h; fi.layers = 1;
@@ -546,6 +545,13 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
     Slot &sl = V.slots[g_cur_slot];
     S.vis_resume = final_scene ? -1 : S.vis_cur;   /* a test cut by a mid-scene split continues in the next piece */
     if (S.vis_cur >= 0) { if (S.vis.back().q != ~0u) vkCmdEndQuery(sl.cb, sl.qpool, (uint32_t)(S.vis.back().q)); S.vis_cur = -1; }
+    if (g_preserve_split_depth && !final_scene && S.dep && !S.dstore) {
+        static bool logged = false;
+        if (!logged) {
+            GXM_LOGI("Split depth/stencil preservation: first internal store without guest force-store");
+            logged = true;
+        }
+    }
     vkCmdEndRenderPass(sl.cb);
     if (final_scene && !S.dsamp.empty()) {   /* depth images sampled directly in this scene go back to the attachment layout the render passes expect */
         std::vector<VkImageMemoryBarrier> bb;
@@ -629,7 +635,7 @@ static void split_scene(const Scene::Rc *area = nullptr) {
     g_prof.split++;
     if (V.mali_diag && S.dep) {
         g_prof.mali.split_depth.fetch_add(1, std::memory_order_relaxed);
-        if (!S.dstore) g_prof.mali.split_depth_discard.fetch_add(1, std::memory_order_relaxed);
+        if (!S.dstore && !g_preserve_split_depth) g_prof.mali.split_depth_discard.fetch_add(1, std::memory_order_relaxed);
     }
     GXM_LOGD("scene split");
     end_pass_and_submit({}, false);
@@ -1538,12 +1544,7 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         if (!pipe) return GXM_OK;
         VkCommandBuffer cb = sl.cb;
         if (!S.dset0) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 0, 1, &V.dset0, 0, nullptr); S.dset0 = true; }
-        bool in_pass_pipeline_switch = false;
-        if (S.pipe != pipe) {
-            in_pass_pipeline_switch = S.pass_draws != 0;
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-            S.pipe = pipe;
-        }
+        if (S.pipe != pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); S.pipe = pipe; }
         if (S.tset != tset) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 1, 1, &tset, 0, nullptr); S.tset = tset; }
 
         /* viewport / scissor */
@@ -1601,18 +1602,9 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             /* bind each binding individually (bindings may be sparse) */
             for (uint32_t i = 0; i < nvb; i++) { VkDeviceSize o = vol[i]; vkCmdBindVertexBuffers(cb, vbind[i], 1, &vbl[i], &o); }
         }
-        const bool fetch_barrier = fetch && !dsb && V.fbf_mode == 2;
-        if (fetch_barrier) {   /* make previous color writes visible to the input-attachment read of this draw */
+        if (fetch && !dsb && V.fbf_mode == 2) {   /* make previous color writes visible to the input-attachment read of this draw */
             VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER }; mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
-        } else if (V.a650_pipeline_barrier && in_pass_pipeline_switch && (S.cd.data >> 28) != 0xFu) {
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                 VK_DEPENDENCY_BY_REGION_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
-            static bool logged = false;
-            if (!logged) {
-                GXM_LOGI("A650 pipeline-switch barrier: first in-pass switch barrier recorded");
-                logged = true;
-            }
         }
         vkCmdBindIndexBuffer(cb, V.ring, off_idx, idx32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
         TRACE("draw: scene %llu vs=%016llx fs=%016llx%s prim=0x%x idx=%u(%s) min=%u max=%u binds=%u attrs=%u vp=[%.0f %.0f %.0f %.0f] sc=[%d %d %u %u] cull=%u zfunc=%u zw=%d fp_on=%d fetch=%d blend=%d mask=%x tex0=%d tgt=%ux%u",

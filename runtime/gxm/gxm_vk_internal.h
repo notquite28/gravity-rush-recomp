@@ -90,7 +90,6 @@ struct VkS {
     bool have_triangle_fans = true;
     bool headless = false;
     bool mali_diag = false;           /* boot option, set before renderer threads start */
-    bool a650_pipeline_barrier = false;  /* opt-in execution barrier for Mesa Turnip on Adreno 650 */
     int fbf_mode = 2;                 /* framebuffer fetch path: 1 = rasterization-order attachment access, 2 = self-dependency + by-region barrier */
     bool dual_source_requested = false, dual_source_blend = false;
     std::mutex queue_mu;

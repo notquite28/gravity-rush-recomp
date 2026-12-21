@@ -527,6 +527,39 @@ int main(int argc, char **argv) {
     check_routes("RGBA8 display fetch", 0, (uint32_t)shown);
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
     printf("%d frames in %.2fs = %.1f fps (display callback waits 1 vblank)\n", shown, secs, shown / secs);
+    if (const char *preserve = getenv("GXM_PRESERVE_SPLIT_DEPTH"); preserve && !strcmp(preserve, "1")) {
+        uint32_t color = rt_galloc(48, 16), ds = rt_galloc(32, 16);
+        for (bool stencil : {false, true}) {
+            const uint32_t buf = rt_galloc(256 * 256 * 4, 256), depth = rt_galloc(256 * 256 * 4, 256);
+            CHECK(call(g_c, "sceGxmColorSurfaceInit", { color, 0, 0, 0, 0, 256, 256, 256, buf }));
+            CHECK(call(g_c, "sceGxmDepthStencilSurfaceInit", { ds, stencil ? 0u : 0x00044000u, 0, 256, depth, 0 }));
+            scene(rtobj2, color, ds, 0, 0);
+            call(g_c, "sceGxmSetFrontDepthFunc", { ctx, 7u << 22 });
+            call(g_c, "sceGxmSetFrontStencilRef", { ctx, 1 });
+            call(g_c, "sceGxmSetFrontStencilFunc", { ctx, 7u << 25, 0, 0, 2, 255, 255 });
+            draw_quad(fprog_opaque, white_tex, 0.5f, 1, -0.5f, 0, 1, 0, 0, 1);
+            call(g_c, "sceGxmSetFrontDepthFunc", { ctx, (stencil ? 7u : 1u) << 22 });
+            call(g_c, "sceGxmSetFrontStencilFunc", { ctx, 2u << 25, 0, 0, 0, 255, 255 });
+            /* First framebuffer fetch for this target splits the scene after the depth/stencil write. */
+            draw_quad(fprog_fetch, white_tex, 1, 1, 0, 0, 0, 0, 1, 1);
+            CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, 0 }));
+            std::vector<uint8_t> img; uint32_t w, h;
+            if (!gxm_debug_readback(buf, &img, &w, &h)) { fprintf(stderr, "split depth/stencil readback failed\n"); return 3; }
+            float s = (float)w / 256.0f;
+            expect_px(img, w, 64, 128, stencil ? 128 : 255, 0, stencil ? 128 : 0, stencil ? "split preserved stencil mark" : "split preserved depth occluder", s);
+            expect_px(img, w, 192, 128, 0, 0, stencil ? 0 : 128, stencil ? "split preserved stencil clear" : "split preserved depth clear", s);
+
+            /* Internal storage must not make the guest's unstored depth valid at the next scene. */
+            const uint32_t next = rt_galloc(256 * 256 * 4, 256);
+            CHECK(call(g_c, "sceGxmColorSurfaceInit", { color, 0, 0, 0, 0, 256, 256, 256, next }));
+            call(g_c, "sceGxmDepthStencilSurfaceSetForceLoadMode", { ds, 2 });
+            scene(rtobj2, color, ds, 0, 0);
+            draw_quad(fprog_opaque, white_tex, 1, 1, 0, 0, 0, 1, 0, 1);
+            CHECK(call(g_c, "sceGxmEndScene", { ctx, 0, 0 }));
+            if (!gxm_debug_readback(next, &img, &w, &h)) { fprintf(stderr, "next scene depth/stencil readback failed\n"); return 3; }
+            expect_px(img, w, 64, 128, 0, stencil ? 0 : 255, 0, stencil ? "unstored stencil clears next scene" : "unstored depth clears next scene", (float)w / 256.0f);
+        }
+    }
     if (hold) { while (!quit) { SDL_Event ev; while (SDL_PollEvent(&ev)) if (ev.type == SDL_QUIT) quit = true; SDL_Delay(10); } }
     CHECK(call(g_c, "sceGxmTerminate", {}));
     printf(g_fail ? "TEST FAILED (%d pixel checks)\n" : "ALL TESTS PASSED\n", g_fail);
