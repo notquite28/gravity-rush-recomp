@@ -58,6 +58,7 @@ struct Scene {
     SyncObj *vsync = nullptr, *fsync = nullptr;
     bool dstore = false; bool fbf = false; VkImageView att_view = VK_NULL_HANDLE;
     uint64_t scene_id = 0; uint64_t pass_id = 0; int pass_draws = 0;
+    bool pass_pending = false;
     /* bound state tracking */
     VkPipeline pipe = VK_NULL_HANDLE; VkDescriptorSet tset = VK_NULL_HANDLE; bool dset0 = false;
     bool vp_valid = false; VkViewport vp{}; VkRect2D sc{}; bool sc_valid = false;
@@ -298,12 +299,20 @@ static VkRenderPass get_rp(VkFormat c, VkFormat d, int cl, int dl, bool dstore, 
     const VkAccessFlags external_acc = graphics_acc | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     VkSubpassDependency dep[3]{};
     dep[0].srcSubpass = VK_SUBPASS_EXTERNAL; dep[0].dstSubpass = 0; dep[0].srcStageMask = external; dep[0].srcAccessMask = external_acc; dep[0].dstStageMask = graphics; dep[0].dstAccessMask = graphics_acc;
+    /* Make the incoming attachment layout transition visible to framebuffer fetch. */
+    if (V.a650_cross_pass_barrier && fbf) dep[0].dstAccessMask |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
     dep[1].srcSubpass = 0; dep[1].dstSubpass = VK_SUBPASS_EXTERNAL; dep[1].srcStageMask = graphics; dep[1].srcAccessMask = graphics_acc; dep[1].dstStageMask = external; dep[1].dstAccessMask = external_acc;
     VkRenderPassCreateInfo ci{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO }; ci.attachmentCount = na; ci.pAttachments = at; ci.subpassCount = 1; ci.pSubpasses = &sp; ci.dependencyCount = 2; ci.pDependencies = dep;
     if (fbf && V.fbf_mode == 2) {   /* self-dependency allowing a by-region barrier before each fetch draw */
         dep[2].srcSubpass = dep[2].dstSubpass = 0;
         dep[2].srcStageMask = dep[2].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         dep[2].srcAccessMask = dep[2].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+        dep[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT; ci.dependencyCount = 3;
+    } else if (V.a650_cross_pass_barrier) {
+        /* Hidden passes share pipelines with visible passes, so give them the same dependency. */
+        dep[2].srcSubpass = dep[2].dstSubpass = 0;
+        dep[2].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dep[2].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         dep[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT; ci.dependencyCount = 3;
     }
     VkRenderPass rp = VK_NULL_HANDLE; VKCHK(vkCreateRenderPass(V.dev, &ci, nullptr, &rp));
@@ -448,6 +457,38 @@ static void wait_sync(SyncObj *s) {
     }
 }
 
+static void a650_pipeline_switch_barrier(VkCommandBuffer cb, bool cross_pass) {
+    if (cross_pass) {
+        /* Framebuffer-global: the next pass may sample a different region of the old target. */
+        VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+        mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 1, &mb, 0, nullptr, 0, nullptr);
+    } else {
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             VK_DEPENDENCY_BY_REGION_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+    }
+    static bool logged[2] = {};
+    if (!logged[cross_pass]) {
+        logged[cross_pass] = true;
+        GXM_LOGI("A650 diagnostic: first %s pipeline-switch barrier recorded", cross_pass ? "cross-pass" : "in-pass");
+    }
+}
+
+static void record_pass_begin(VkCommandBuffer cb) {
+    VkClearValue clears[2]{};
+    clears[0].color = { { 0, 0, 0, 1 } };
+    clears[1].depthStencil = { S.ds.bg_depth, (uint32_t)S.ds.bg_stencil };
+    VkRenderPassBeginInfo bi{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+    bi.renderPass = S.rp; bi.framebuffer = S.fb;
+    bi.renderArea = S.area_full ? VkRect2D{ { 0, 0 }, { S.col->w, S.col->h } }
+        : VkRect2D{ { S.area.x0, S.area.y0 }, { (uint32_t)(S.area.x1 - S.area.x0), (uint32_t)(S.area.y1 - S.area.y0) } };
+    bi.clearValueCount = S.dep ? 2 : 1; bi.pClearValues = clears;
+    vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    S.pass_pending = false;
+}
+
 static void begin_pass(bool continued, const Scene::Rc *area = nullptr) {
     RImg *col = S.col, *dep = S.dep;
     int cl; bool cinit = col->valid;
@@ -455,11 +496,10 @@ static void begin_pass(bool continued, const Scene::Rc *area = nullptr) {
     const bool hidden = (S.cd.data >> 28) == 0xFu;
     if (hidden) { cl = LOP_DONT_CARE; cinit = false; }
     else if (continued) { cl = LOP_LOAD; cinit = true; } else cl = col->valid ? (g_color_load ? LOP_LOAD : (col->sx != col->sy ? LOP_CLEAR : LOP_DONT_CARE)) : LOP_CLEAR;   /* widened targets: clear (the wings are never written when only the 16:9 HUD is drawn) */
-    int dl = LOP_DONT_CARE; bool dinit = false; VkClearValue clears[2]{};
-    clears[0].color = { { 0, 0, 0, 1 } };
+    int dl = LOP_DONT_CARE; bool dinit = false;
     if (dep) {
         if (continued || ((S.ds.flags & 2) && dep->valid)) { dl = LOP_LOAD; dinit = true; }
-        else { dl = LOP_CLEAR; clears[1].depthStencil = { S.ds.bg_depth, (uint32_t)S.ds.bg_stencil }; }
+        else dl = LOP_CLEAR;
     }
     S.pass_id = ++V.epoch; S.pass_draws = 0; S.written.clear();
     S.fbf = col->fbf_hint;
@@ -471,14 +511,14 @@ static void begin_pass(bool continued, const Scene::Rc *area = nullptr) {
     vkd_retire_to_slot(g_cur_slot, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, Alloc{}, VK_NULL_HANDLE, S.fb);
     Slot &sl = V.slots[g_cur_slot];
     vkCmdResetQueryPool(sl.cb, sl.qpool, 0, QUERY_MAX);
-    VkRenderPassBeginInfo bi{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO }; bi.renderPass = S.rp; bi.framebuffer = S.fb; bi.renderArea = { { 0, 0 }, { col->w, col->h } };
     S.area_full = true;
     if (area && g_render_area) {
         int32_t x0 = std::max<int32_t>(0, area->x0), y0 = std::max<int32_t>(0, area->y0), x1 = std::min<int32_t>((int32_t)col->w, area->x1), y1 = std::min<int32_t>((int32_t)col->h, area->y1);
-        if (x1 > x0 && y1 > y0 && (x1 - x0 < (int32_t)col->w || y1 - y0 < (int32_t)col->h)) { bi.renderArea = { { x0, y0 }, { (uint32_t)(x1 - x0), (uint32_t)(y1 - y0) } }; S.area_full = false; g_prof.area_passes++; S.area = { x0, y0, x1, y1 }; }
+        if (x1 > x0 && y1 > y0 && (x1 - x0 < (int32_t)col->w || y1 - y0 < (int32_t)col->h)) { S.area_full = false; g_prof.area_passes++; S.area = { x0, y0, x1, y1 }; }
     }
-    bi.clearValueCount = dep ? 2 : 1; bi.pClearValues = clears;
-    vkCmdBeginRenderPass(sl.cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    /* Only the first recorded draw can tell us whether the pipeline changed across passes. */
+    S.pass_pending = V.a650_cross_pass_barrier && !hidden && S.ctx->a650_last_draw_pipeline;
+    if (!S.pass_pending) record_pass_begin(sl.cb);
     S.pipe = VK_NULL_HANDLE; S.tset = VK_NULL_HANDLE; S.dset0 = false; S.vp_valid = false; S.sc_valid = false; S.st_ref = S.st_cm = S.st_wm = ~0u; S.bias_c = S.bias_s = 1e30f;
     for (auto &u : S.ub) for (auto &e : u) e = UbCache();
     S.vis_cur = -1;
@@ -538,6 +578,7 @@ static bool wb_supported(RImg *r) {
 }
 static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_scene) {
     Slot &sl = V.slots[g_cur_slot];
+    if (S.pass_pending) record_pass_begin(sl.cb);   /* no draw: still perform attachment clears and transitions */
     S.vis_resume = final_scene ? -1 : S.vis_cur;   /* a test cut by a mid-scene split continues in the next piece */
     if (S.vis_cur >= 0) { if (S.vis.back().q != ~0u) vkCmdEndQuery(sl.cb, sl.qpool, (uint32_t)(S.vis.back().q)); S.vis_cur = -1; }
     vkCmdEndRenderPass(sl.cb);
@@ -1009,7 +1050,7 @@ static VkCompareOp cop(uint32_t f) {
     return t[f & 7];
 }
 
-static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch, bool dsb) {
+static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch, bool dsb, bool stop_lrz) {
     VertexProgram *vp = c.vp; FragmentProgram *fp = c.fp; Program *vprog = vp->prog;
     const VkShaderModule fmodule = fp_on ? (dsb ? fp->prog->dsb_module : fp->prog->module) : VK_NULL_HANDLE;
     const bool has_depth = S.dep != nullptr;
@@ -1026,11 +1067,14 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch, bo
     uint32_t cmask = fp_on ? (bl.valid ? bl.color_mask : 0xF) : 0;
     uint32_t vk_mask = ((cmask >> 1) & 1) | (((cmask >> 2) & 1) << 1) | (((cmask >> 3) & 1) << 2) | ((cmask & 1) << 3);
     const StencilState &st = c.stencil;
+    /* EQUAL with a zero compare mask still always passes, but prevents Turnip's LRZ writes. */
+    const VkCompareOp stencil_compare = stop_lrz ? VK_COMPARE_OP_EQUAL : cop((st.func >> 25) & 7);
+    const VkStencilOp stencil_fail = stop_lrz ? VK_STENCIL_OP_KEEP : sop(st.fail);
     PipeKey k; memset(&k, 0, sizeof k);
     k.w[0] = (uint64_t)(uintptr_t)vprog->module; k.w[1] = (uint64_t)(uintptr_t)fmodule; k.w[2] = vp->id;
     k.w[3] = (uint64_t)S.cfmt | ((uint64_t)(has_depth ? S.dfmt : 0) << 16) | ((uint64_t)S.has_stencil << 32);
     k.w[4] = (uint64_t)topo | ((uint64_t)pm << 8) | ((uint64_t)cull << 12) | ((uint64_t)dfunc << 16) | ((uint64_t)dwrite << 20) | ((uint64_t)has_depth << 21);
-    k.w[5] = (uint64_t)((st.func >> 25) & 7) | ((uint64_t)(st.fail & 7) << 3) | ((uint64_t)(st.zfail & 7) << 6) | ((uint64_t)(st.zpass & 7) << 9);
+    k.w[5] = (uint64_t)stencil_compare | ((uint64_t)stencil_fail << 3) | ((uint64_t)(st.zfail & 7) << 6) | ((uint64_t)(st.zpass & 7) << 9);
     k.w[6] = (uint64_t)blend_on | ((uint64_t)bl.color_func << 1) | ((uint64_t)bl.alpha_func << 4) | ((uint64_t)bl.color_src << 7) | ((uint64_t)bl.color_dst << 11) | ((uint64_t)bl.alpha_src << 15) | ((uint64_t)bl.alpha_dst << 19) | ((uint64_t)vk_mask << 23) | ((uint64_t)fetch << 31) | ((uint64_t)S.fbf << 32) | ((uint64_t)dsb << 33);
     if (g_pipe_async || !s_pending.empty()) {   /* collect pipelines finished by the worker thread */
         std::vector<PipeJob *> done; { std::lock_guard<std::mutex> lk(s_pj_mu); done.swap(s_pj_ready); }
@@ -1060,7 +1104,7 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch, bo
     ds.depthTestEnable = has_depth ? VK_TRUE : VK_FALSE; ds.depthWriteEnable = dwrite ? VK_TRUE : VK_FALSE; ds.depthCompareOp = cop(dfunc);
     if (has_depth && S.has_stencil) {
         ds.stencilTestEnable = VK_TRUE;
-        VkStencilOpState so{}; so.failOp = sop(st.fail); so.depthFailOp = sop(st.zfail); so.passOp = sop(st.zpass); so.compareOp = cop((st.func >> 25) & 7);
+        VkStencilOpState so{}; so.failOp = stencil_fail; so.depthFailOp = sop(st.zfail); so.passOp = sop(st.zpass); so.compareOp = stencil_compare;
         ds.front = ds.back = so;
     }
     VkPipelineColorBlendAttachmentState ba{}; ba.colorWriteMask = vk_mask;
@@ -1524,13 +1568,21 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         const uint32_t pipeline_prim = lower_fan ? GXM_PRIM_TRIANGLES : prim;
         bool dsb = fetch && V.dual_source_blend && fprog->dsb_module && S.cfmt == VK_FORMAT_R16G16B16A16_SFLOAT
                 && (!fp->blend.valid || (fp->blend.color_func == 0 && fp->blend.alpha_func == 0));
-        VkPipeline pipe = get_pipeline(c, pipeline_prim, fp_on, fetch, dsb);
+        const bool fetch_stops_lrz = V.a650_fetch_lrz && fetch && S.dep && S.has_stencil
+            && (c.depth_write & GXM_DEPTH_WRITE_DISABLED) == 0 && cop((c.stencil.func >> 25) & 7) == VK_COMPARE_OP_ALWAYS;
+        bool stop_lrz = fetch_stops_lrz && !dsb;
+        VkPipeline pipe = get_pipeline(c, pipeline_prim, fp_on, fetch, dsb, stop_lrz);
         if (!pipe && dsb) {
             dsb = false;
-            pipe = get_pipeline(c, pipeline_prim, fp_on, fetch, dsb);
+            stop_lrz = fetch_stops_lrz;
+            pipe = get_pipeline(c, pipeline_prim, fp_on, fetch, dsb, stop_lrz);
         }
         if (!pipe) return GXM_OK;
         VkCommandBuffer cb = sl.cb;
+        if (S.pass_pending) {
+            if (c.a650_last_draw_pipeline != pipe) a650_pipeline_switch_barrier(cb, true);
+            record_pass_begin(cb);
+        }
         if (!S.dset0) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 0, 1, &V.dset0, 0, nullptr); S.dset0 = true; }
         if (S.pipe != pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); S.pipe = pipe; }
         if (S.tset != tset) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 1, 1, &tset, 0, nullptr); S.tset = tset; }
@@ -1561,8 +1613,9 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         float bc = (float)c.bias_units, bs = (float)c.bias_factor;
         if (S.bias_c != bc || S.bias_s != bs) { vkCmdSetDepthBias(cb, bc, 0.0f, bs); S.bias_c = bc; S.bias_s = bs; }
         if (S.has_stencil) {
+            const uint32_t compare_mask = stop_lrz ? 0 : c.stencil.cmask;
             if (S.st_ref != c.stencil.ref) { vkCmdSetStencilReference(cb, VK_STENCIL_FRONT_AND_BACK, c.stencil.ref); S.st_ref = c.stencil.ref; }
-            if (S.st_cm != c.stencil.cmask) { vkCmdSetStencilCompareMask(cb, VK_STENCIL_FRONT_AND_BACK, c.stencil.cmask); S.st_cm = c.stencil.cmask; }
+            if (S.st_cm != compare_mask) { vkCmdSetStencilCompareMask(cb, VK_STENCIL_FRONT_AND_BACK, compare_mask); S.st_cm = compare_mask; }
             if (S.st_wm != c.stencil.wmask) { vkCmdSetStencilWriteMask(cb, VK_STENCIL_FRONT_AND_BACK, c.stencil.wmask); S.st_wm = c.stencil.wmask; }
         }
         pc.fb[0] = sc; pc.fb[1] = 1.0f / sc; pc.fb[2] = (float)S.col->w; pc.fb[3] = (float)S.col->h;
@@ -1610,6 +1663,15 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             for (auto &a : vp->attrs) TRACE("   attr loc=%u bind=%u off=%u vkfmt=%d", a.location, a.binding, a.offset, (int)a.format);
             for (auto &bd : vp->binds) TRACE("   bind %u stride=%u rate=%d ptr=0x%08x", bd.binding, bd.stride, (int)bd.inputRate, c.streams[bd.binding]);
             for (auto &at : vprog->attrs) TRACE("   prog attr %s res=%u loc=%u comps=%u ptype=%u", at.name.c_str(), at.resource_index, at.location, at.comps, at.ptype);
+        }
+        if (V.a650_cross_pass_barrier) {
+            if (S.pass_draws && c.a650_last_draw_pipeline != pipe && (S.cd.data >> 28) != 0xFu)
+                a650_pipeline_switch_barrier(cb, false);
+            c.a650_last_draw_pipeline = pipe;
+        }
+        if (stop_lrz) {
+            static bool logged = false;
+            if (!logged) { logged = true; GXM_LOGI("A650 diagnostic: first framebuffer-fetch draw with LRZ workaround recorded"); }
         }
         { uint64_t sg4 = pnow(); g_prof.s_pipe += pd(sg3, sg4); g_prof.s_rec += pd(sg3, sg4); }
         vkCmdDrawIndexed(cb, (uint32_t)draw_count, 1, 0, -(int32_t)mn, 0);

@@ -65,7 +65,8 @@ public class LauncherActivity extends Activity {
     static final String P_PERF = "verbose_perf";
     private static final String P_MALI_EXPERIMENT = "mali_renderer_experiment";
     private static final String P_MALI_EXTRA_COUNTERS = "mali_extra_counters";
-    private static final boolean CHECK_RELEASE_UPDATES = BuildConfig.GR_BOOTSTRAP && !BuildConfig.GR_MALI_DIAGNOSTIC;
+    private static final boolean CHECK_RELEASE_UPDATES = BuildConfig.GR_BOOTSTRAP
+            && !BuildConfig.GR_MALI_DIAGNOSTIC && !BuildConfig.GR_A650_DIAGNOSTIC;
     static final String P_WIDE = "widescreen";            // legacy toggle (false -> 16:9)
     static final String P_ASPECT = "aspect";               // "native" | "16:9" | "21:9" | "4:3" | "custom"
     static final String P_ASPECT_CUSTOM = "aspect_custom"; // number (w/h) or "w:h" for the custom option
@@ -73,7 +74,8 @@ public class LauncherActivity extends Activity {
     static final String P_SKIP = "skip_launcher";
     private static final String P_SKIP_STARTUP_SPLASHES = "skip_startup_splashes";
     private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
-    private static final String P_FULL_RENDER_AREA = "full_render_area";
+    private static final String P_A650_BARRIER = "a650_cross_pass_barrier";
+    private static final String P_A650_LRZ = "a650_fetch_lrz";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -760,9 +762,10 @@ public class LauncherActivity extends Activity {
             hint(display, "Use only if textures flicker with a custom Turnip driver. It can lower FPS. "
                     + "Relaunch the game after changing it.");
             if (BuildConfig.GR_A650_DIAGNOSTIC) {
-                display.addView(toggle("Full render area", P_FULL_RENDER_AREA, false));
-                hint(display, "Test for block-shaped holes on Adreno 650. Leave the Turnip flicker workaround off. "
-                        + "Relaunch the game after changing this switch.");
+                display.addView(toggle("Adreno 650: Wait on pipeline changes", P_A650_BARRIER, false));
+                display.addView(toggle("Adreno 650: Limit fast depth writes (LRZ)", P_A650_LRZ, false));
+                hint(display, "Turnip only. Start with both tests off, then try each on its own, then both together. "
+                        + "Keep Turnip flicker workaround off and fully relaunch the game after each change.");
             }
         }
 
@@ -1525,8 +1528,9 @@ public class LauncherActivity extends Activity {
         if (customDriver && prefs.getBoolean(P_TURNIP_FLUSH_ALL, false)) {
             sb.append("TU_DEBUG=flushall\n");
         }
-        if (BuildConfig.GR_A650_DIAGNOSTIC && prefs.getBoolean(P_FULL_RENDER_AREA, false)) {
-            sb.append(RendererExperiment.FULL_RENDER_AREA.setting);
+        if (BuildConfig.GR_A650_DIAGNOSTIC && customDriver) {
+            sb.append("GXM_A650_CROSS_PASS_BARRIER=").append(prefs.getBoolean(P_A650_BARRIER, false) ? 1 : 0).append('\n');
+            sb.append("GXM_A650_FETCH_LRZ=").append(prefs.getBoolean(P_A650_LRZ, false) ? 1 : 0).append('\n');
         }
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");

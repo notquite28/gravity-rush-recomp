@@ -730,6 +730,14 @@ bool vk_init(const SceGxmInitParamsHost &p) {
     }
     VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
     if (!create_instance() || !create_device(driver)) return false;
+    const char *barrier = getenv("GXM_A650_CROSS_PASS_BARRIER"), *lrz = getenv("GXM_A650_FETCH_LRZ");
+    const bool barrier_requested = barrier && !strcmp(barrier, "1"), lrz_requested = lrz && !strcmp(lrz, "1");
+    const bool a650_turnip = driver.driverID == VK_DRIVER_ID_MESA_TURNIP && (V.props.deviceID & 0xffffff00u) == 0x06050000u;
+    V.a650_cross_pass_barrier = a650_turnip && barrier_requested;
+    V.a650_fetch_lrz = a650_turnip && lrz_requested;
+    if (barrier || lrz)
+        GXM_LOGI("A650 diagnostic: device=0x%08x pipeline-barrier requested=%d enabled=%d; fetch-LRZ requested=%d enabled=%d",
+                 V.props.deviceID, (int)barrier_requested, (int)V.a650_cross_pass_barrier, (int)lrz_requested, (int)V.a650_fetch_lrz);
     create_layouts_and_ring();
     create_dummies();
     extern void vkd_init();

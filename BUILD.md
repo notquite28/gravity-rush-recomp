@@ -476,6 +476,41 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 
 **GPU work** estimates how much time the frame's scene and upload timestamp intervals cover. It excludes gaps and counts overlapping intervals only once. **Queue** is the full first-to-last span, so it includes the gaps. Neither is a hardware utilization counter: individual intervals can still overlap work from earlier submissions, and neither explicitly times the swapchain blit or measures display latency. Timestamp metrics need driver support. The overlay distinguishes startup sampling, no completed sample in the window, and unavailable timing. Both values and the 1% low are recorded in the CSV.
 
+#### Adreno 650 diagnostic build
+
+For the block-shaped holes in [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18),
+build the ARM64 bootstrap with `-Pa650Diagnostic=true`:
+
+```sh
+(cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit" -Pa650Diagnostic=true)
+apk=/private/output/gravity-rush-bootstrap-a650-diagnostic-arm64.apk
+expected_version_code=25
+```
+
+Skip the regular bootstrap build command: it overwrites the unsigned APK
+with the non-diagnostic build. Go straight to
+[Audit and sign a bootstrap APK](#audit-and-sign-a-bootstrap-apk) with the
+variables above and the existing bootstrap update key. Verify version code
+`25` before signing and before distributing.
+
+The diagnostic has no in-app update check. To return to stable, download a
+signed bootstrap APK with package `com.gravityport.app.bootstrap`, the same
+signing certificate, and a version code higher than `25`, then install it over
+the diagnostic. Don't uninstall or clear data. Stable 0.4.4 (code `20`) is too
+old to install over this diagnostic.
+
+Under **Graphics → Advanced display options → GPU driver**, compare **Adreno
+650: Wait on pipeline changes** and **Adreno 650: Limit fast depth writes
+(LRZ)**. Use the same Turnip driver, Auldnoir fountain save and camera angle,
+30 fps, and 2× resolution. Keep **Turnip flicker workaround** off. Remove any
+`GXM_RENDER_AREA`, `GXM_A650_CROSS_PASS_BARRIER`, `GXM_A650_FETCH_LRZ`, or
+`TU_DEBUG` override in `gr_env.txt`.
+
+Run with both switches off, then each on its own, then both on. Fully exit and relaunch between runs. Take a screenshot with the FPS overlay and use **Share
+Log** before leaving each run. The `A650 diagnostic` lines report which tests
+were enabled, distinguish cross-pass barriers recorded before a new pass from
+in-pass barriers, and report the first draw using the LRZ workaround.
+
 #### Mali diagnostic build
 
 The public prereleases were withdrawn. Start with bootstrap 0.4.0 or later
@@ -631,22 +666,40 @@ stub does not mean the game can launch.
 
 ### Build a signed bootstrap release
 
-Use the staged key-free kit and the existing update keystore. The release
-variant is not debuggable. Build and audit the unsigned APK, align it before
-signing, then verify the signed artifact. `apksigner` prompts for keystore
-passwords; keep them out of source and shell history.
+Use the staged key-free kit. Build the regular release variant, then follow the
+audit and signing steps below. Set the expected version code for the release
+you intend to distribute.
 
 ```sh
 (cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit")
-unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
 apk=/private/output/gravity-rush-bootstrap-arm64.apk
-bt="$ANDROID_HOME/build-tools/35.0.0"
-python android/tools/verify_bootstrap_apk.py "$unsigned" "$kit"
-"$bt/zipalign" -P 16 -f 4 "$unsigned" "$apk"
-"$bt/apksigner" sign --ks "$keystore" "$apk"
-"$bt/apksigner" verify --verbose --print-certs "$apk"
-"$bt/zipalign" -c -P 16 4 "$apk"
-python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
+expected_version_code=20  # 0.4.4; change for a later release
+```
+
+### Audit and sign a bootstrap APK
+
+Use the unsigned APK from your chosen build and the existing update keystore.
+The release variant is not debuggable. Align before signing. `apksigner`
+prompts for keystore passwords; keep them out of source and shell history.
+
+```sh
+(
+    set -eo pipefail
+    unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
+    bt="$ANDROID_HOME/build-tools/35.0.0"
+    verify_identity() {
+        "$bt/aapt2" dump badging "$1" |
+            grep -F "package: name='com.gravityport.app.bootstrap' versionCode='${expected_version_code:?Set the intended version code}'"
+    }
+    verify_identity "$unsigned"
+    python android/tools/verify_bootstrap_apk.py "$unsigned" "$kit"
+    "$bt/zipalign" -P 16 -f 4 "$unsigned" "$apk"
+    "$bt/apksigner" sign --ks "$keystore" "$apk"
+    "$bt/apksigner" verify --verbose --print-certs "$apk"
+    "$bt/zipalign" -c -P 16 4 "$apk"
+    python android/tools/verify_bootstrap_apk.py "$apk" "$kit"
+    verify_identity "$apk"
+)
 ```
 
 Set `kit`, `keystore`, and the output location to your local paths. The output

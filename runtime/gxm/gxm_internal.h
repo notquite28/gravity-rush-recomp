@@ -211,6 +211,7 @@ struct Ctx {
     /* visibility */
     uint32_t vis_buffer = 0, vis_stride = 0, vis_index = 0; bool vis_enable = false; uint32_t vis_op = 0;
     bool in_scene = false;
+    VkPipeline a650_last_draw_pipeline = VK_NULL_HANDLE;   /* last recorded draw in this context, across passes */
     /* draw-path memo of the last texture descriptor set (vk_draw get_texture_set): valid while no texture was set (tex_gen), same programs / pass */
     uint32_t tex_gen = 1;
     struct { const void *vp = nullptr, *fp = nullptr, *col = nullptr; uint64_t gen = 0; uint32_t tgen = 0; bool fp_on = false, self = false; } smemo;   /* "draw samples the surface it renders into" result */
