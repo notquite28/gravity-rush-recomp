@@ -55,6 +55,10 @@ untouched half), instruction repeat (`SMLSI`/`SMBO` tables, external/internal/bo
 branches exist in the corpus) are all handled in the generated code. The secondary (sample-rate) program is emitted
 before the primary one and works on SA registers.
 
+VPCK stores to packed F16 construct half subnormal lanes in FP32. This avoids
+Turnip drivers flushing those lanes during `packHalf2x16`. Rebuild the shader
+cache to pick up the change; the guest code does not need to be rebuilt.
+
 Instruction coverage (21,107 instructions in the corpus; **100 % translated, nothing skipped or approximated by a
 no-op except PHAS/NOP/SPEC scheduling hints**):
 

@@ -239,7 +239,7 @@ class T:
         return self.vec('f' if k == 'f' else k, comps)
 
     # ---------- store
-    def store(self, dest, val, mask, off=0):
+    def store(self, dest, val, mask, off=0, *, preserve_half_subnormals=False):
         typ = dest.type
         bank = dest.bank
         self.trace.append(('S', BANK_NAME[bank], dest.num + off, None, dest.type, mask))
@@ -298,12 +298,16 @@ class T:
             if typ == F16:
                 if k != 'f': raise Unsupported('int->F16 store')
                 d = dict(items)
+                pack = 'packHalf2x16'
+                if preserve_half_subnormals:
+                    self.need.add('vpck_pack_half')
+                    pack = 'vpckPackHalf'
                 if full:
-                    self.emit(f'{W} = packHalf2x16(vec2({d[0]}, {d[1]}));')
+                    self.emit(f'{W} = {pack}(vec2({d[0]}, {d[1]}));')
                 elif 0 in d:
-                    self.emit(f'{W} = ({W} & 0xFFFF0000u) | (packHalf2x16(vec2({d[0]}, 0.0)) & 0xFFFFu);')
+                    self.emit(f'{W} = ({W} & 0xFFFF0000u) | ({pack}(vec2({d[0]}, 0.0)) & 0xFFFFu);')
                 else:
-                    self.emit(f'{W} = ({W} & 0xFFFFu) | (packHalf2x16(vec2(0.0, {d[1]})) & 0xFFFF0000u);')
+                    self.emit(f'{W} = ({W} & 0xFFFFu) | ({pack}(vec2(0.0, {d[1]})) & 0xFFFF0000u);')
             elif typ == C10:
                 d = dict(items)
                 parts = []

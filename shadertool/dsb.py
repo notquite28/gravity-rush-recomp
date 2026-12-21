@@ -31,14 +31,15 @@ _MAIN = _line('void main() {')
 _ZERO = _line('uint O0 = 0u, O1 = 0u;')
 _LOAD = [_line(_pack(word, 'subpassLoad(fb_in)', *lanes)) for word, lanes in [('O0', 'xy'), ('O1', 'zw')]]
 _FMA = 'fma({y_}, {d_}, {x_})'
+_ALPHA = '|'.join(_line(
+    f'{{second_}} = ({{second_}} & 0xFFFFu) | ({pack}(vec2(0.0, unpackHalf2x16(O1).y)) & 0xFFFF0000u);'
+) for pack in ('packHalf2x16', 'vpckPackHalf'))
 _TAIL = re.compile('^' + '\n'.join([
     _line(_unpack('{d}', 'O0', 'O1')),
     _line(_unpack('{x}', '{lo}', '{hi}', '{lo_}', '{hi_}')),
     _line(_pack('{first}', 'fma({y}, {d_}, {x_})', 'x', 'y', _FMA)),
     _line(_pack('{second}', _FMA, 'z', 'w')),
-]) + '\n(?P<alpha>' + _line(
-    '{second_} = ({second_} & 0xFFFFu) | (packHalf2x16(vec2(0.0, unpackHalf2x16(O1).y)) & 0xFFFF0000u);'
-) + '\n)?' + '\n'.join([
+]) + '\n(?P<alpha>(?:' + _ALPHA + ')\n)?' + '\n'.join([
     _line('vec2 {copy} = vec2(uintBitsToFloat({first_}), uintBitsToFloat({second_}));'),
     _line('O0 = floatBitsToUint({copy_}.x);'),
     _line('O1 = floatBitsToUint({copy_}.y);'),

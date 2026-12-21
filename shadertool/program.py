@@ -422,6 +422,23 @@ def translate(gb: bytes):
         L.append('    uint hi = ring[b + (w1 >> 2)][w1 & 3u];')
         L.append('    return (lo >> (8u * r)) | (hi << (32u - 8u * r));')
         L.append('}')
+    if 'vpck_pack_half' in t.need:
+        # Some Turnip drivers flush half subnormals in packHalf2x16. Round
+        # small values in FP32 and insert their bits without an FP16 conversion.
+        L.extend([
+            'uint vpckPackHalf(vec2 value) {',
+            '    const uint minNormal = 0x38800000u;',  # FP32 bits of 2^-14
+            '    uvec2 bits = floatBitsToUint(value);',
+            '    uvec2 magnitude = bits & 0x7FFFFFFFu;',
+            '    uint packed = packHalf2x16(value);',
+            '    uvec2 lanes = uvec2(packed & 0xFFFFu, packed >> 16);',
+            # Clamp before converting to uint so Inf and NaN never reach it.
+            '    uvec2 small = uvec2(roundEven(uintBitsToFloat(min(magnitude, uvec2(minNormal))) * 16777216.0));',
+            '    small |= (bits >> 16) & 0x8000u;',
+            '    lanes = mix(lanes, small, lessThan(magnitude, uvec2(minNormal)));',
+            '    return lanes.x | (lanes.y << 16);',
+            '}',
+        ])
     L.append('void main() {')
     if frag and fc_used:
         L.append('    vec4 fragpos = vec4((gl_FragCoord.x - pc.zv.z) * pc.fb.y * (1.0 + pc.zv.w), (gl_FragCoord.y - pc.yv.x) * pc.fb.y * (1.0 + pc.yv.y), gl_FragCoord.z, gl_FragCoord.w);')   # zv.zw = widescreen x offset / x-scale correction (0 = stock)

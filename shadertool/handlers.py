@@ -373,7 +373,7 @@ def install(T):
                 src = self.to_float_norm(src, st, scale)
             elif (not is_float(dt)) and is_float(st):
                 src = self.to_int_norm(src, dt, scale)
-            self.store(dest, src, dm, od)
+            self.store(dest, src, dm, od, preserve_half_subnormals=True)
         self.repeat_mult = [2] * 4
 
     T.i_vpck = i_vpck

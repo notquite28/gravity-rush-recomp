@@ -34,8 +34,8 @@ void main() {
 
 class DualSourceTest(unittest.TestCase):
     def test_coefficients(self):
-        for alpha in ('', ALPHA):
-            with self.subTest(alpha=bool(alpha)):
+        for alpha in ('', ALPHA, ALPHA.replace('packHalf2x16(vec2', 'vpckPackHalf(vec2')):
+            with self.subTest(alpha=alpha.strip()):
                 src = SOURCE.replace(PACK_COPY, alpha + PACK_COPY)
                 result = make_variant(src, REFLECTION)
                 self.assertIn('layout(location = 0, index = 0) out vec4 outColor;', result)
