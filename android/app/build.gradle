@@ -4,8 +4,12 @@ plugins {
 
 def bootstrapTools = project.findProperty('bootstrapTools')
 def maliDiagnostic = project.findProperty('maliDiagnostic') == 'true'
+def a650Diagnostic = project.findProperty('a650Diagnostic') == 'true'
 if (maliDiagnostic && bootstrapTools == null) {
     throw new GradleException('maliDiagnostic requires a bootstrap build with bootstrapTools')
+}
+if (a650Diagnostic && (bootstrapTools == null || maliDiagnostic)) {
+    throw new GradleException('a650Diagnostic requires a regular bootstrap build with bootstrapTools')
 }
 if (bootstrapTools != null && (project.hasProperty('prebuilt') || project.hasProperty('genDir') ||
         project.findProperty('build60') == 'true' || (project.findProperty('abis') ?: 'arm64-v8a') != 'arm64-v8a')) {
@@ -43,6 +47,7 @@ android {
         buildConfigField 'boolean', 'GR_BOOTSTRAP', String.valueOf(bootstrapTools != null)
         buildConfigField 'boolean', 'GR_BOOTSTRAP_SUPPORTS_COMPILE_JOBS', String.valueOf(bootstrapSupportsCompileJobs)
         buildConfigField 'boolean', 'GR_MALI_DIAGNOSTIC', String.valueOf(maliDiagnostic)
+        buildConfigField 'boolean', 'GR_A650_DIAGNOSTIC', String.valueOf(a650Diagnostic)
         manifestPlaceholders = [launcherLabel: maliDiagnostic ? '@string/app_name_mali_preview' : '@string/app_name']
         minSdk 29
         targetSdk 35

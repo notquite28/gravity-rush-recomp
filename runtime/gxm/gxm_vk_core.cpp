@@ -730,6 +730,13 @@ bool vk_init(const SceGxmInitParamsHost &p) {
     }
     VkPhysicalDeviceDriverProperties driver{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
     if (!create_instance() || !create_device(driver)) return false;
+    const char *a650_barrier = getenv("GXM_A650_PIPELINE_BARRIER");
+    const bool a650_requested = a650_barrier && !strcmp(a650_barrier, "1");
+    /* Turnip exposes the chip ID. Match core/major/minor, ignoring the patch revision. */
+    V.a650_pipeline_barrier = a650_requested && driver.driverID == VK_DRIVER_ID_MESA_TURNIP &&
+        (V.props.deviceID & 0xffffff00u) == 0x06050000u;
+    GXM_LOGI("A650 pipeline-switch barrier: requested=%d enabled=%d device=0x%08x",
+             (int)a650_requested, (int)V.a650_pipeline_barrier, V.props.deviceID);
     create_layouts_and_ring();
     create_dummies();
     extern void vkd_init();

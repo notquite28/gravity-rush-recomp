@@ -305,6 +305,12 @@ static VkRenderPass get_rp(VkFormat c, VkFormat d, int cl, int dl, bool dstore, 
         dep[2].srcStageMask = dep[2].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         dep[2].srcAccessMask = dep[2].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
         dep[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT; ci.dependencyCount = 3;
+    } else if (V.a650_pipeline_barrier) {
+        /* Hidden and visible targets share pipelines. Give both the same dependencies. */
+        dep[2].srcSubpass = dep[2].dstSubpass = 0;
+        dep[2].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dep[2].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dep[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT; ci.dependencyCount = 3;
     }
     VkRenderPass rp = VK_NULL_HANDLE; VKCHK(vkCreateRenderPass(V.dev, &ci, nullptr, &rp));
     s_rps[key] = rp; return rp;
@@ -1532,7 +1538,12 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
         if (!pipe) return GXM_OK;
         VkCommandBuffer cb = sl.cb;
         if (!S.dset0) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 0, 1, &V.dset0, 0, nullptr); S.dset0 = true; }
-        if (S.pipe != pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); S.pipe = pipe; }
+        bool in_pass_pipeline_switch = false;
+        if (S.pipe != pipe) {
+            in_pass_pipeline_switch = S.pass_draws != 0;
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            S.pipe = pipe;
+        }
         if (S.tset != tset) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, V.pl, 1, 1, &tset, 0, nullptr); S.tset = tset; }
 
         /* viewport / scissor */
@@ -1590,9 +1601,18 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             /* bind each binding individually (bindings may be sparse) */
             for (uint32_t i = 0; i < nvb; i++) { VkDeviceSize o = vol[i]; vkCmdBindVertexBuffers(cb, vbind[i], 1, &vbl[i], &o); }
         }
-        if (fetch && !dsb && V.fbf_mode == 2) {   /* make previous color writes visible to the input-attachment read of this draw */
+        const bool fetch_barrier = fetch && !dsb && V.fbf_mode == 2;
+        if (fetch_barrier) {   /* make previous color writes visible to the input-attachment read of this draw */
             VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER }; mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
+        } else if (V.a650_pipeline_barrier && in_pass_pipeline_switch && (S.cd.data >> 28) != 0xFu) {
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_DEPENDENCY_BY_REGION_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+            static bool logged = false;
+            if (!logged) {
+                GXM_LOGI("A650 pipeline-switch barrier: first in-pass switch barrier recorded");
+                logged = true;
+            }
         }
         vkCmdBindIndexBuffer(cb, V.ring, off_idx, idx32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
         TRACE("draw: scene %llu vs=%016llx fs=%016llx%s prim=0x%x idx=%u(%s) min=%u max=%u binds=%u attrs=%u vp=[%.0f %.0f %.0f %.0f] sc=[%d %d %u %u] cull=%u zfunc=%u zw=%d fp_on=%d fetch=%d blend=%d mask=%x tex0=%d tgt=%ux%u",
