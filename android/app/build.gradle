@@ -51,9 +51,9 @@ android {
         manifestPlaceholders = [launcherLabel: maliDiagnostic ? '@string/app_name_mali_preview' : '@string/app_name']
         minSdk 29
         targetSdk 35
-        versionCode (a650Diagnostic ? 25 : maliDiagnostic ? 14 : bootstrapTools == null ? 2 : 20)
-        versionName (a650Diagnostic ? '0.4.5-a650-barrier-lrz-test'
-                : maliDiagnostic ? '0.3.10-mali.2' : bootstrapTools == null ? '0.2.0' : '0.4.4')
+        versionCode (a650Diagnostic ? 27 : maliDiagnostic ? 14 : bootstrapTools == null ? 2 : 26)
+        versionName (a650Diagnostic ? '0.4.5-a650-fetch-test'
+                : maliDiagnostic ? '0.3.10-mali.2' : bootstrapTools == null ? '0.2.0' : '0.4.5')
 
         ndk {
             // -Pabis=x86_64 (or arm64-v8a) builds one ABI only (the generated code takes a while per ABI)

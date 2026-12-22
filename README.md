@@ -91,23 +91,21 @@ save APIs. It does not emulate the Vita CPU while you play.
 
 ## Status
 
-- [Android 0.4.4](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
-  is the stable APK. It fixes the repeated crackling reported in
-  [issue #12](https://github.com/notquite28/gravity-rush-recomp/issues/12).
-  The RG556 reporter still hit a loading crash with the system driver and
-  used MaliSX2 0.7.1 instead. Install updates over the existing app without
-  uninstalling or clearing data.
-- **Adreno 650 on Turnip:** The block-shaped holes in
-  [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18)
-  remain unresolved. The [published diagnostic](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test)
-  did not fix them and does not replace the stable APK.
+- [Android 0.4.5](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5)
+  is the stable APK. It fixes a fallback fiber stack leak and adds an opt-in
+  Turnip flicker workaround. Install over the existing app without uninstalling
+  or clearing data. See the [changelog](CHANGELOG.md) for test limits.
+- **Adreno 650 on Turnip:** The [framebuffer-fetch diagnostic](BUILD.md#adreno-650-diagnostic-build)
+  is separate from stable. The orange holes in [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18)
+  remain unresolved.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
 - The [experimental Apple Silicon macOS bootstrap](BUILD.md#macos-bootstrap) has reached gameplay in an unpublished local build. See the [macOS test results](PROGRESS.md#macos-bootstrap-010) for what was tested.
 - The Android bootstrap's 60 fps patch matches the two measured opening camera intervals at 30 fps. Other gameplay and cutscene timing are not covered by [that replay](meta/fps60_status.md).
 - The bootstrap caches game code and shaders separately. A [Retroid cold build](PROGRESS.md#pc-and-phone-build-times) took 15m 18s with the recipe introduced in 0.3.9. That is one device measurement, not an estimate for every phone.
 
-See [PROGRESS.md](PROGRESS.md) for test results, known limits, and outstanding work.
-See the [Android bootstrap changelog](CHANGELOG.md) for release summaries.
+See the [troubleshooting FAQ](BUILD.md#faq-known-fixes-and-workarounds) for
+past fixes and workarounds, [PROGRESS.md](PROGRESS.md) for test results and
+limits, and the [Android bootstrap changelog](CHANGELOG.md) for release summaries.
 
 ## Game inputs and distribution
 

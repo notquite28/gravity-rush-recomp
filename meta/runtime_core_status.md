@@ -49,7 +49,10 @@ CommonDialog stubs).
 - Sync objects: one big kernel lock + condvar per object; lwmutex/lwcond keep their work areas updated
   (owner/lockCount/uid).
 - Fibers: host fibers (Windows Fibers / asm switch on aarch64+x86_64) + register-file swap of the
-  thread's single GuestCtx.
+  thread's single GuestCtx. The runtime reserves a 64 KiB guest stack when no context memory is
+  supplied. It retains that reservation when the active stack is a subrange, rejects partial
+  overlaps, and releases the reservation on replacement or finalization. Caller-owned storage
+  is not freed. See the [fiber regression](../runtime/core/test/fiber_stack_test.c).
 - libc heap: in-band boundary-tag allocator over a guest memblock sized from sceLibcParam (128MB).
 - FIOS2: synchronous; PSARC archives (Gravite.psarc, zlib) read natively with our own inflate.
 

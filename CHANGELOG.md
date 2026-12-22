@@ -2,13 +2,6 @@
 
 ## Unreleased
 
-### Android bootstrap
-
-- **Graphics → Advanced display options → GPU driver** has an opt-in
-  **Turnip flicker workaround** for [issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17).
-  Use it only if textures flicker with a custom Turnip driver. It can lower
-  frame rate and takes effect on the next game launch.
-
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)
@@ -16,26 +9,51 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
-### Adreno 650 diagnostics
+## Android bootstrap 0.4.5-a650-fetch-test
 
-- Adds **Use framebuffer-fetch barriers** to diagnostic builds so path B
-  can be compared to rasterization-order attachment access on the same
-  driver, with both previous experiments off.
+Android version code: `27`. Diagnostic for [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18), not a confirmed fix.
+
+- Adds **Adreno 650: Use framebuffer-fetch barriers** when a custom GPU driver
+  is selected. Compare path A with explicit barriers (path B) using the
+  [test guide](BUILD.md#adreno-650-diagnostic-build). Older experiments still
+  default to off.
+- Includes the stable 0.4.5 fiber stack fix. Install manually without
+  uninstalling or clearing data. The game and shader caches match the
+  barrier/LRZ test (code `25`). Stable 0.4.5 (code `26`) cannot be installed
+  over this diagnostic in place.
+
+## [Android bootstrap 0.4.5](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5) - 2026-12-22
+
+Android version code: `26`.
+
+- Fixed a fallback fiber stack leak that could exhaust the game's address
+  space and crash during long sessions ([issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19)).
+  Boot and short gameplay passed on a Retroid Pocket 6 with the fix. The
+  original long-session crash has not been retested on the Honor X9c.
+- Added an opt-in **Turnip flicker workaround** under **Graphics → Advanced
+  display options → GPU driver** ([issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17)).
+  Enable it only if textures flicker with a custom Turnip driver. It can lower
+  frame rate and applies on the next game launch.
+
+Install over 0.4.4 without uninstalling or clearing app data. The game code
+and shader cache keys match 0.4.4. If you installed an [Adreno 650 diagnostic](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test),
+download and install 0.4.5 manually. It can replace those prereleases in place,
+but may need to rebuild incompatible cache entries. This release does not
+include the experimental Adreno 650 switches or claim to fix the orange holes
+in [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
 
 ## [Android bootstrap 0.4.5-a650-barrier-lrz-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test) - 2026-12-22
 
 Android version code: `25`. This is a diagnostic for
 [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18), not
-a confirmed fix or a replacement for stable 0.4.4.
+a confirmed fix.
 
 - Adds two independent switches for Turnip on Adreno 650: **Wait on pipeline
   changes** and **Limit fast depth writes (LRZ)**. Both default to off.
   See the [four-run test guide](https://github.com/notquite28/gravity-rush-recomp/blob/bootstrap-v0.4.5-a650-barrier-lrz-test/BUILD.md#adreno-650-diagnostic-build).
-- The signed APK is intended for manual installation over earlier A650 tests
-  (codes `21`–`24`) without clearing data. The unsigned candidate's game-code
-  and shader cache keys match the FP16 test (`24`).
-- No in-app update check. Returning to stable requires a newer same-signer
-  APK with a version code above `25`.
+- The signed APK can be installed manually over earlier A650 tests (codes
+  `21`–`24`) without clearing data. The game and shader cache keys match the
+  FP16 test (code `24`). No in-app update check.
 
 ## [Android bootstrap 0.4.4](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4) - 2026-12-20
 

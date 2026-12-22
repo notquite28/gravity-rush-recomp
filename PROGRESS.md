@@ -28,6 +28,44 @@ says Turnip v24 avoids the holes but has minor texture flicker.
   also show path A. Path B has not been checked against this Poco F3 repro.
   See the [A/B test guide](BUILD.md#adreno-650-diagnostic-build).
 
+## Long-session fiber stack leak
+
+[Issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19)
+reports an Honor X9c crash on 0.4.4 after 44 minutes 38 seconds, and a
+separate run on the reporter's patched fork that passed 50 minutes
+without losing free guest address space. The leak was in the guest
+runtime, not the GPU driver.
+
+- On Linux x86-64, the
+  [standalone fiber regression](runtime/core/test/fiber_stack_test.c)
+  passed 4,000 reinitializations and checks for guest-owned stacks,
+  contained and partially overlapping ranges, allocation failure, and
+  finalization across a host switch. Stock code failed the reuse,
+  allocation failure, and handoff checks; the first version of the patch
+  failed the contained-range check.
+- `rt_core` built on Linux.
+- On a Retroid Pocket 6, a same-signer test APK from `main` installed over
+  0.4.4 with matching game and shader cache keys. The launcher accepted a
+  compiled build ZIP from Downloads, and the game reached the title screen
+  without rebuilding. The boot log confirmed 60 fps mode and Turnip
+  (Mesa 27.0.0-devel). The Retroid owner then reported no issues during a
+  short gameplay session. A run past the original crash time and an
+  Honor X9c retest are still pending.
+
+## Android bootstrap 0.4.5
+
+- The signed ARM64 APK passed the key-free payload, package/version, and
+  16 KB alignment checks. Its signer and both cache keys match the public
+  0.4.4 APK. Its native host and importer are byte-for-byte identical to
+  the Retroid test APK above.
+- The release APK imported a decrypted game ZIP on a fresh Android 35
+  x86-64 emulator. On-device compilation stopped at the emulator's ARM64
+  translation layer, which rejected an ARM64 `libxml2.so` dependency.
+  First Play from an empty cache was not verified on 0.4.5. The unchanged
+  tool payload passed the cold-build check on a native Retroid with 0.4.4.
+- The Honor X9c long-session repro and visual flicker comparison have not
+  been rerun on this release.
+
 ## Android bootstrap 0.4.4
 
 - The signed [stable APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
