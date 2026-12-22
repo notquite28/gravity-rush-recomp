@@ -1,7 +1,8 @@
 /* platform_sdl.c — desktop implementation of runtime/platform.h on SDL2.
  * Keyboard: arrows = D-pad, WASD = left stick, TFGH = right stick, K cross, L circle, J square,
- * I triangle, Q L, E R, Enter start, Backspace select. Mouse: left button = front touch,
- * right button held + move = gyro. Gamepads: SDL GameController mapping (+ gyro/accel sensors). */
+ * I triangle, Q L, E R1 (dodge), Enter start, Backspace select. Mouse: left button = front touch,
+ * right button held + move = gyro. Gamepads: SDL GameController mapping (+ gyro/accel sensors); pad R1 = dodge,
+ * a swipe in the left-stick direction (see dodge_sample). */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -255,6 +256,34 @@ static uint32_t autopress_buttons(void) {
     return b;
 }
 
+/* R1 = dodge: a 160 ms front-panel swipe from the screen centre in the left-stick direction, read at the press
+ * (forward when the stick rests). Same gesture as the Android R2 dodge in platform_android.cpp. */
+#define DODGE_SECONDS 0.16
+static int g_dodge_active, g_prev_r1;
+static uint64_t g_dodge_start;
+static float g_dodge_dir[2] = { 0.0f, -1.0f };
+static void dodge_sample(uint32_t buttons, int lx, int ly) {
+    uint64_t now = SDL_GetPerformanceCounter();
+    int r1 = (buttons & PLAT_BTN_R1) != 0;
+    if (r1 && !g_prev_r1) {
+        float dx = lx / 32767.0f, dy = ly / 32767.0f;     /* SDL stick y grows downward, like the screen */
+        float m = sqrtf(dx * dx + dy * dy);
+        if (m > 0.35f) { g_dodge_dir[0] = dx / m; g_dodge_dir[1] = dy / m; }
+        else { g_dodge_dir[0] = 0.0f; g_dodge_dir[1] = -1.0f; }
+        g_dodge_active = 1; g_dodge_start = now;
+    }
+    g_prev_r1 = r1;
+    if (!g_dodge_active) return;
+    double u = (double)(now - g_dodge_start) / (double)SDL_GetPerformanceFrequency() / DODGE_SECONDS;
+    if (u >= 1.0) { g_dodge_active = 0; return; }
+    if (g_in.front_count >= 8) return;
+    float ex = g_dodge_dir[0] * 0.24f, ey = g_dodge_dir[1] * 0.36f;
+    g_in.front[g_in.front_count].id = 9003;
+    g_in.front[g_in.front_count].x = fminf(0.98f, fmaxf(0.02f, (float)(0.5 + ex * (u - 0.5))));
+    g_in.front[g_in.front_count].y = fminf(0.98f, fmaxf(0.02f, (float)(0.5 + ey * (u - 0.5))));
+    g_in.front_count++;
+}
+
 static void sample_input(void) {
     const Uint8 *k = SDL_GetKeyboardState(NULL);
     uint32_t b = 0;
@@ -325,6 +354,7 @@ static void sample_input(void) {
         g_in.front[0].x = (float)mx / (float)ww; g_in.front[0].y = (float)my / (float)wh;
     }
     { float ax, ay; if (autotouch(&ax, &ay)) { g_in.front_count = 1; g_in.front[0].id = 0; g_in.front[0].x = ax; g_in.front[0].y = ay; } }
+    dodge_sample(b, lx, ly);
     /* Gravity Slide (L2+R2): two bottom-corner fingers (as the Android layer does) + slide_active so runtime/input injects the tilt roll from left stick X */
     g_in.slide_active = 0; g_in.slide_stick = 0.0f;
     if ((b & PLAT_BTN_L2) && (b & PLAT_BTN_R2) && g_in.front_count + 2 <= 8) {
