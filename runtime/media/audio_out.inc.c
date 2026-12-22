@@ -7,6 +7,9 @@
  */
 #define AO_MAX_PORTS 8
 #define AO_RATE 48000
+/* Grains the guest keeps queued ahead of the device (each 256 frames, ~5.3 ms). Two or three left the
+ * device's uneven callbacks no slack and clicked; four covers them, at about 10 ms of extra latency. */
+#define AO_QUEUE_GRAINS 4
 
 typedef struct {
     int used, type, len, freq, mode;
@@ -105,6 +108,7 @@ static int ao_pending_limit(AoPort *p) {
     int pull = g_ao_max_pull;
     if (p->freq != AO_RATE && pull > 0)
         pull = (int)(((int64_t)pull * p->freq + AO_RATE - 1) / AO_RATE) + 1;  /* interpolation lookahead */
+    if (pull < AO_QUEUE_GRAINS * p->len) pull = AO_QUEUE_GRAINS * p->len;
     if (pull <= p->len) return p->len;
 
     /* Grow only on the producer, preserving any PCM already queued. */
