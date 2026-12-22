@@ -9,7 +9,7 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
-## Android bootstrap 0.4.5-a650-fetch-test
+## [Android bootstrap 0.4.5-a650-fetch-test](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-fetch-test) - 2026-12-22
 
 Android version code: `27`. Diagnostic for [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18), not a confirmed fix.
 
