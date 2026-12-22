@@ -27,6 +27,13 @@ says Turnip v24 avoids the holes but has minor texture flicker.
 - The attached logs for the earlier pipeline, render-area, and FP16 tests
   also show path A. Path B has not been checked against this Poco F3 repro.
   See the [A/B test guide](BUILD.md#adreno-650-diagnostic-build).
+- The signed code-27 framebuffer-fetch APK passed the payload and 16 KB
+  alignment checks and matches the code-25 signer and both cache keys.
+  On the Android 35 emulator it installed over code 25 without changing
+  the app UID or first-install timestamp. The new switch was disabled on
+  System driver and enabled after selecting Turnip, without losing its
+  saved state. Linux fiber regressions and a 21-frame desktop path-B
+  smoke test passed. Path B is still unverified on the Poco F3.
 
 ## Long-session fiber stack leak
 
