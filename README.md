@@ -193,6 +193,12 @@ Settings save automatically and apply on the next **Play**. Switching between
 30 and 60 fps does not rebuild the game. **App & help → Run setup guide**
 reopens setup without resetting your choices.
 
+Development builds with [**Anisotropic filtering**](BUILD.md#anisotropic-filtering)
+can sharpen textures viewed at an angle. The [**Bloom optimization** test build](BUILD.md#test-bloom-optimization)
+also lets you try reducing redundant texture copies without changing the
+intended image. Both options are off by default and are absent from the
+published 0.4.5 APK.
+
 In **0.4.1**, **App & help → Game language** defaults to **Device language**.
 You can choose US English, French, Spanish, or Brazilian Portuguese for the
 next launch. **Graphics → Startup** also lets you

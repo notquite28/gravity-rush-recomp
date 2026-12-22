@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Android graphics
+
+- Added [**Anisotropic filtering**](BUILD.md#anisotropic-filtering) to sharpen
+  textures viewed at an angle. It is off by default and applies after quitting
+  and relaunching the game ([PR #21](https://github.com/notquite28/gravity-rush-recomp/pull/21)).
+- Still in testing: [**Bloom optimization**](BUILD.md#test-bloom-optimization)
+  reduces redundant texture copies and can be toggled live from the in-game
+  menu. It is off by default and has not been merged
+  ([PR #20](https://github.com/notquite28/gravity-rush-recomp/pull/20)).
+
+Neither option is in the published 0.4.5 APK. See the
+[Retroid gameplay test](PROGRESS.md#retroid-graphics-test) for results and limits.
+
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)

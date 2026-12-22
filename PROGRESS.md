@@ -2,6 +2,41 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Retroid graphics test
+
+On 2026-12-22, a private ARM64 bootstrap combining
+[anisotropic filtering (#21)](https://github.com/notquite28/gravity-rush-recomp/pull/21)
+and [bloom optimization (#20)](https://github.com/notquite28/gravity-rush-recomp/pull/20)
+ran on a Retroid Pocket 6. The tested combined head was `409dd5175654`.
+The published 0.4.5 APK does not contain either option.
+
+- The private APK passed the bootstrap payload audit, signature verification,
+  and 16 KB alignment check. Its signer and both build cache keys matched
+  stable 0.4.5. It installed over stable without clearing app data. The
+  launcher accepted a compiled ZIP exported from 0.4.2, imported the
+  Episode 1: From Oblivion autosave, and kept a backup of the previous save.
+  **Continue** loaded into gameplay.
+- The comparisons used the Episode 1 tutorial at 30 fps and 2× internal
+  resolution. The renderer reported Turnip, Mesa 27.0.0-devel
+  (`git-2648b2059f`). With anisotropy off, bloom switched on and back off in
+  game. The runtime log confirmed both transitions; the matched screenshots
+  showed no obvious brightness or glow change.
+- In sampled 300-present intervals, the renderer counted 3,899 sub-rect
+  copies with bloom reuse off and 2,700 with it on, about 31% fewer.
+  The samples had 2,399 and 2,400 area-limited passes respectively. This is
+  a copy-count comparison in one scene, not an FPS measurement.
+- With bloom reuse off, a separate launch requested 16× anisotropic
+  filtering and logged 16× effective. The angled walkway retained more
+  texture detail than with filtering off.
+- Five host checks of the production crop invalidation rule passed:
+  disjoint and edge-touching rectangles preserved the crop, same-scene
+  overlap and full-area writes invalidated it, and a full-area write from
+  another scene preserved it. These checks do not run Vulkan.
+
+PR #21 is merged. PR #20 remains open. The launcher's bloom switch refresh
+while the game is still running, bloom-on persistence across a restart, and
+a combined-build bloom comparison on Mali were not verified.
+
 ## Long-session fiber stack leak
 
 [Issue #19](https://github.com/notquite28/gravity-rush-recomp/issues/19)

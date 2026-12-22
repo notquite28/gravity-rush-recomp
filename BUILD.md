@@ -412,6 +412,42 @@ you previously set `TU_DEBUG` in `gr_env.txt`, remove that line before
 comparing: it overrides the switch. Report the device, driver version, and
 whether flicker or frame rate changed in [issue #17](https://github.com/notquite28/gravity-rush-recomp/issues/17).
 
+### Anisotropic filtering
+
+On development builds that include [PR #21](https://github.com/notquite28/gravity-rush-recomp/pull/21),
+open **Graphics → Anisotropic filtering**. Choose **Off** (default), **2×**,
+**4×**, **8×**, or **16×**. Higher settings can keep angled surfaces such as
+pavement sharper, but may reduce performance. Fully quit and relaunch the game
+after changing the setting.
+
+Check the `anisotropic filtering` startup line for the requested and effective
+levels. The driver may support a lower maximum or no anisotropic filtering at
+all; `1.0x` effective means off. If you set `GXM_ANISOTROPY` in `gr_env.txt`,
+it overrides the launcher setting at startup.
+
+### Test bloom optimization
+
+The [PR #20](https://github.com/notquite28/gravity-rush-recomp/pull/20) test
+build adds **Graphics → Bloom optimization**. It is off by default. It reuses
+unchanged bloom textures to reduce GPU copies, with no intended change to the
+image. Set it in the launcher before **Play**, or open the in-game menu with
+**Back** or the cog and toggle **Bloom optimization** without quitting.
+`GXM_REUSE_BLOOM_CROPS` in `gr_env.txt` overrides the launcher setting at
+startup.
+
+For a screenshot comparison, use the same checkpoint and camera angle. Keep
+the GPU driver, FPS mode, internal resolution, and anisotropic filtering
+unchanged. Before launching, turn on **App & help → Diagnostics → Advanced
+troubleshooting → Detailed performance logging**. Confirm the actual driver in
+`Vulkan driver:` and both modes in the `bloom optimization:` renderer log.
+Compare changes in `sub-rect crops` over matching 300-present intervals in a
+scene with nonzero `area-limited passes`. Fewer copies do not by themselves
+show an FPS gain. Restore detailed logging afterward.
+
+Neither option is in the published 0.4.5 APK. The
+[Retroid test](PROGRESS.md#retroid-graphics-test) covers one Adreno device with
+Turnip; the combined build has not been tested on Mali.
+
 ### Test dual-source framebuffer blending
 
 Normal play uses the original blend path, with no extra setup. To try the
