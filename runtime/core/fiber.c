@@ -15,6 +15,7 @@ typedef struct Fiber {
     uint32_t gaddr;            /* guest SceFiber* */
     char name[32];
     uint32_t entry, arg_init, stack, stack_size;
+    int owns_stack;            /* stack came from mem_region_alloc, not from the game */
     HostFiber *host;
     KThread *thread;
     RegSave regs;
@@ -89,6 +90,14 @@ static void fiber_main(void *arg) {
     for (;;) switch_to(c, NULL, 0);
 }
 
+/* Returns a runtime-allocated guest stack to the region allocator. Call only when no host
+ * context is running on it. */
+static void fiber_release_stack(Fiber *f) {
+    if (f->owns_stack) mem_region_free(f->stack);
+    f->owns_stack = 0;
+    f->stack = 0;
+}
+
 static void fb_Initialize(GuestCtx *c) {
     /* (SceFiber *fiber, name, entry, argOnInitialize, addrContext, sizeContext, optParam) */
     uint32_t g = ARG(0);
@@ -96,7 +105,10 @@ static void fb_Initialize(GuestCtx *c) {
     if (!f) {
         f = (Fiber *)calloc(1, sizeof *f);
         pthread_mutex_lock(&g_fiber_lock); f->next = g_fibers; g_fibers = f; pthread_mutex_unlock(&g_fiber_lock);
-    } else if (f->host) { hf_destroy(f->host); f->host = NULL; }
+    } else {
+        if (f->host) { hf_destroy(f->host); f->host = NULL; }
+        fiber_release_stack(f);            /* re-init of the same SceFiber: drop its old stack */
+    }
     f->gaddr = g;
     snprintf(f->name, sizeof f->name, "%s", G2HS(ARG(1)) ? G2HS(ARG(1)) : "fiber");
     f->entry = ARG(2); f->arg_init = ARG(3); f->stack = ARG(4); f->stack_size = ARG(5);
@@ -104,6 +116,8 @@ static void fb_Initialize(GuestCtx *c) {
     if (!f->stack || !f->stack_size) {   /* no context memory given: allocate a guest stack */
         f->stack_size = 64 * 1024;
         f->stack = mem_region_alloc(0, f->stack_size, 0x1000);
+        if (!f->stack) rt_fatal("fiber '%s': no guest stack (%u bytes, user region exhausted)", f->name, f->stack_size);
+        f->owns_stack = 1;
     }
     memset(G2H(g), 0, 128);
     snprintf((char *)G2H(g), 32, "%s", f->name);
@@ -113,7 +127,11 @@ static void fb_Initialize(GuestCtx *c) {
 static void fb_Finalize(GuestCtx *c) {
     Fiber *f = fiber_find(ARG(0));
     if (!f) { RET(0x80590002); return; }
-    if (f->host && f != t_cur) { hf_destroy(f->host); f->host = NULL; }
+    if (f != t_cur) {                      /* the running fiber cannot free its own stack */
+        if (f->host) { hf_destroy(f->host); f->host = NULL; }
+        fiber_release_stack(f);
+        f->finished = 1;                   /* later Run/Switch fail instead of using a freed stack */
+    }
     f->started = 0;
     RET(0);
 }
