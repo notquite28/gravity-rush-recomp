@@ -99,8 +99,8 @@ save APIs. It does not emulate the Vita CPU while you play.
   uninstalling or clearing data.
 - **Adreno 650 on Turnip:** The block-shaped holes in
   [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18)
-  remain unresolved. The [combined diagnostic](BUILD.md#adreno-650-diagnostic-build)
-  is unpublished; it does not replace the stable APK.
+  remain unresolved. The [published diagnostic](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test)
+  did not fix them and does not replace the stable APK.
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
 - The [experimental Apple Silicon macOS bootstrap](BUILD.md#macos-bootstrap) has reached gameplay in an unpublished local build. See the [macOS test results](PROGRESS.md#macos-bootstrap-010) for what was tested.
 - The Android bootstrap's 60 fps patch matches the two measured opening camera intervals at 30 fps. Other gameplay and cutscene timing are not covered by [that replay](meta/fps60_status.md).

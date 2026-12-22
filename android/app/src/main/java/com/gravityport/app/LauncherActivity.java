@@ -76,6 +76,7 @@ public class LauncherActivity extends Activity {
     private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
     private static final String P_A650_BARRIER = "a650_cross_pass_barrier";
     private static final String P_A650_LRZ = "a650_fetch_lrz";
+    private static final String P_A650_FBF_BARRIER = "a650_fbf_barrier";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -94,6 +95,7 @@ public class LauncherActivity extends Activity {
     private Button play, chooseSave, chooseDriver, importDriver, fetchDriver;
     private Button importSave, exportSave, buildOnDevice, fasterBuildOnDevice, readyDriverDisclosure;
     private TextView driverStatus, driverInstallStatus;
+    private Switch a650FbfBarrier;
     private Button updateButton;
     private Button importCompiledBuild, exportCompiledBuild;
     private static final java.util.concurrent.atomic.AtomicBoolean BUILD_CACHE_BUSY =
@@ -632,6 +634,7 @@ public class LauncherActivity extends Activity {
                 LinearLayout driver = card(body);
                 readyDriverDisclosure = actionButton(driver, "GPU driver", false, null);
                 addDriverSection(disclosureBody(driver, readyDriverDisclosure, false));
+                refreshDriverSection();
             }
             play = actionButton(root, "Play", true, this::playFromSetup);
             chooseSave = actionButton(root, "Choose a save", false, () -> chooseInstalledSave(true));
@@ -764,9 +767,12 @@ public class LauncherActivity extends Activity {
             if (BuildConfig.GR_A650_DIAGNOSTIC) {
                 display.addView(toggle("Adreno 650: Wait on pipeline changes", P_A650_BARRIER, false));
                 display.addView(toggle("Adreno 650: Limit fast depth writes (LRZ)", P_A650_LRZ, false));
-                hint(display, "Turnip only. Start with both tests off, then try each on its own, then both together. "
-                        + "Keep Turnip flicker workaround off and fully relaunch the game after each change.");
+                a650FbfBarrier = toggle("Adreno 650: Use framebuffer-fetch barriers", P_A650_FBF_BARRIER, false);
+                display.addView(a650FbfBarrier);
+                hint(display, "Framebuffer-fetch barriers require a custom GPU driver. "
+                        + "Leave the other workarounds off and fully relaunch the game after each change.");
             }
+            refreshDriverSection();
         }
 
         // --- controls
@@ -1364,7 +1370,6 @@ public class LauncherActivity extends Activity {
         chooseDriver = actionButton(col, "Choose GPU driver", false, this::showDriverChooser);
         importDriver = actionButton(col, "Import driver ZIP", false, () -> openPicker(REQ_DRIVER_ZIP));
         fetchDriver = actionButton(col, "Download Turnip v27 R2", false, this::confirmTurnipFetch);
-        refreshDriverSection();
     }
 
     private void refreshDriverSection() {
@@ -1373,6 +1378,7 @@ public class LauncherActivity extends Activity {
             String selection = driver == null ? SYSTEM_DRIVER : driver.label();
             if (driverStatus != null) driverStatus.setText(selection);
             if (readyDriverDisclosure != null) readyDriverDisclosure.setText("GPU driver: " + selection);
+            if (a650FbfBarrier != null) a650FbfBarrier.setEnabled(driver != null);
         }
         if (driverInstallStatus != null) {
             driverInstallStatus.setVisibility(activeDriverInstall == null ? View.GONE : View.VISIBLE);
@@ -1531,6 +1537,7 @@ public class LauncherActivity extends Activity {
         if (BuildConfig.GR_A650_DIAGNOSTIC && customDriver) {
             sb.append("GXM_A650_CROSS_PASS_BARRIER=").append(prefs.getBoolean(P_A650_BARRIER, false) ? 1 : 0).append('\n');
             sb.append("GXM_A650_FETCH_LRZ=").append(prefs.getBoolean(P_A650_LRZ, false) ? 1 : 0).append('\n');
+            if (prefs.getBoolean(P_A650_FBF_BARRIER, false)) sb.append("GXM_FBFETCH=B\n");
         }
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
@@ -1865,6 +1872,7 @@ public class LauncherActivity extends Activity {
         buildOnDevice = fasterBuildOnDevice = null;
         importCompiledBuild = exportCompiledBuild = chooseDriver = importDriver = fetchDriver = null;
         driverStatus = driverInstallStatus = progressText = keysLabel = pkgLabel = licLabel = null;
+        a650FbfBarrier = null;
         progressBar = null;
         zrifField = null;
         startBtn = null;

@@ -6,7 +6,7 @@ This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlo
 
 The Poco F3 reporter still saw orange holes after the earlier pipeline barrier,
 depth preservation, full render area, and FP16 tests. Their
-[latest report](https://github.com/notquite28/gravity-rush-recomp/issues/18#issuecomment-7929295433)
+[FP16 follow-up](https://github.com/notquite28/gravity-rush-recomp/issues/18#issuecomment-7929295433)
 says Turnip v24 avoids the holes but has minor texture flicker.
 
 - The code-25 candidate built from [`adeabc9`](https://github.com/notquite28/gravity-rush-recomp/commit/adeabc931f4178049537cf1bb0c0ec3ab47c8eaf)
@@ -18,9 +18,15 @@ says Turnip v24 avoids the holes but has minor texture flicker.
   barrier placement and that passes with no draws still clear.
 - Robolectric covered update-control visibility on the regular and diagnostic
   builds. The APK version guard accepted code `25` and rejected code `20`.
-- Signing, publishing, and an in-place install of this candidate are pending.
-  The host checks don't establish a fix on Adreno 650/Turnip; see the
-  [test guide](BUILD.md#adreno-650-diagnostic-build).
+- The signed code-25 build was published as a prerelease. In the [Poco F3
+  follow-up](https://github.com/notquite28/gravity-rush-recomp/issues/18#issuecomment-7952518650),
+  both diagnostics ran on Turnip `2648b2059f` with path A, 30 fps, 2×, and
+  widescreen. The holes remained. The log shows `VK_ERROR_DEVICE_LOST` from
+  fence waits before the present submit also failed. It does not identify
+  the draw that caused the loss or prove either switch caused it.
+- The attached logs for the earlier pipeline, render-area, and FP16 tests
+  also show path A. Path B has not been checked against this Poco F3 repro.
+  See the [A/B test guide](BUILD.md#adreno-650-diagnostic-build).
 
 ## Android bootstrap 0.4.4
 

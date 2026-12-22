@@ -478,9 +478,13 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 
 #### Adreno 650 diagnostic build
 
-The unpublished `0.4.5-a650-barrier-lrz-test` candidate tests the block-shaped
-holes in [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
-It is not a confirmed fix. Build the ARM64 bootstrap with `-Pa650Diagnostic=true`:
+The [published barrier/LRZ prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test)
+did not fix the orange holes on the Poco F3 in
+[issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
+The next comparison is framebuffer fetch with rasterization-order attachment
+access (path A) versus explicit barriers (path B). Both paths already exist;
+this branch adds a launcher switch for path B in local diagnostic builds.
+Build the ARM64 bootstrap with `-Pa650Diagnostic=true`:
 
 ```sh
 (cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit" -Pa650Diagnostic=true)
@@ -504,23 +508,24 @@ If you stage a different kit, compare both keys before promising cache reuse.
 The diagnostic has no in-app update check, and the stable launcher does not
 offer prereleases. To return to stable, install a signed bootstrap APK with
 package `com.gravityport.app.bootstrap`, the same signing certificate, and a
-version code higher than `25`. Stable 0.4.4 (code `20`) is too old to install
-over this diagnostic.
+version code higher than `25`. Stable 0.4.5 (code `26`) can update over
+the published diagnostic. The local code-25 build cannot replace stable
+0.4.5 in place.
 
-Under **Graphics → Advanced display options → GPU driver**, compare **Adreno
-650: Wait on pipeline changes** and **Adreno 650: Limit fast depth writes
-(LRZ)**. Use the same Turnip driver, Auldnoir fountain save and camera angle,
-30 fps, and 2× resolution. Keep **Turnip flicker workaround** off. Remove any
-`GXM_RENDER_AREA`, `GXM_A650_CROSS_PASS_BARRIER`, `GXM_A650_FETCH_LRZ`, or
-`TU_DEBUG` override in `gr_env.txt`.
+Under **Graphics → Advanced display options → GPU driver**, try **Adreno 650:
+Use framebuffer-fetch barriers** off, then on. Keep **Wait on pipeline
+changes**, **Limit fast depth writes (LRZ)**, and **Turnip flicker workaround**
+off for both runs. Remove any `GXM_FBFETCH`, `GXM_RENDER_AREA`,
+`GXM_A650_CROSS_PASS_BARRIER`, `GXM_A650_FETCH_LRZ`, or `TU_DEBUG` override
+in `gr_env.txt` before testing with the launcher switch.
 
-Run with both switches off, **Wait on pipeline changes** only, **Limit fast
-depth writes (LRZ)** only, then both on. Fully exit and relaunch between runs.
-Take a screenshot with the FPS overlay and use **Share Log** before leaving
-each run. The `A650 diagnostic` lines report which tests were enabled,
-distinguish cross-pass from in-pass barriers, and report the first draw using
-the LRZ workaround. See the [candidate checks](PROGRESS.md#android-adreno-650-diagnostic)
-for what's been verified.
+Use the same Turnip ZIP, Auldnoir fountain save, camera movement, 30 fps,
+2× resolution, and aspect setting. Fully relaunch between runs. Check
+`framebuffer fetch path: A` with the switch off and `framebuffer fetch path: B`
+with it on. Take screenshots with the FPS overlay and use **Share Log** in
+each run. If the game closes, use **Share game diagnostics** before the next
+launch. On the published APK, setting `GXM_FBFETCH=B` in `gr_env.txt` also
+selects path B if you can access that file.
 
 #### Mali diagnostic build
 
