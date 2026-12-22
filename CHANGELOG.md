@@ -16,6 +16,21 @@
   compatible APK. Omit it to use the APK's default. The published v0.1.1
   builder and the recipe in the published Android 0.4.1 APK don't support it.
 
+## Android bootstrap 0.4.5-a650-barrier-lrz-test (unpublished)
+
+Android version code: `25`. This is a diagnostic for
+[issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18), not
+a confirmed fix or a replacement for stable 0.4.4.
+
+- Adds two independent switches for Turnip on Adreno 650: **Wait on pipeline
+  changes** and **Limit fast depth writes (LRZ)**. Both default to off.
+  See the [four-run test guide](BUILD.md#adreno-650-diagnostic-build).
+- The signed APK is intended for manual installation over earlier A650 tests
+  (codes `21`–`24`) without clearing data. The unsigned candidate's game-code
+  and shader cache keys match the FP16 test (`24`).
+- No in-app update check. Returning to stable requires a newer same-signer
+  APK with a version code above `25`.
+
 ## [Android bootstrap 0.4.4](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4) - 2026-12-20
 
 Android version code: `20`.

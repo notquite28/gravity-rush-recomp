@@ -2,6 +2,26 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
+## Android Adreno 650 diagnostic
+
+The Poco F3 reporter still saw orange holes after the earlier pipeline barrier,
+depth preservation, full render area, and FP16 tests. Their
+[latest report](https://github.com/notquite28/gravity-rush-recomp/issues/18#issuecomment-7929295433)
+says Turnip v24 avoids the holes but has minor texture flicker.
+
+- The code-25 candidate built from [`adeabc9`](https://github.com/notquite28/gravity-rush-recomp/commit/adeabc931f4178049537cf1bb0c0ec3ab47c8eaf)
+  is a non-debuggable ARM64 bootstrap. The unsigned APK passed the payload
+  audit and 16 KB alignment check. Its `assets/game-build-keys.json` matches
+  the signed FP16 test APK byte for byte.
+- After review, `rt_gxm` built and the 21-frame MoltenVK smoke test passed
+  with the diagnostics off and forced on. The instrumented run checked
+  barrier placement and that passes with no draws still clear.
+- Robolectric covered update-control visibility on the regular and diagnostic
+  builds. The APK version guard accepted code `25` and rejected code `20`.
+- Signing, publishing, and an in-place install of this candidate are pending.
+  The host checks don't establish a fix on Adreno 650/Turnip; see the
+  [test guide](BUILD.md#adreno-650-diagnostic-build).
+
 ## Android bootstrap 0.4.4
 
 - The signed [stable APK](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.4)
