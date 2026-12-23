@@ -15,7 +15,22 @@ void  gpu_free(const Alloc &a);
 uint32_t gpu_find_type(uint32_t bits, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred);
 
 /* ---- images owned by us (render targets, depth) ---- */
-struct Crop { uint32_t x0, y0, w, h; VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; uint64_t scene = 0; };
+struct Crop {
+    uint32_t x0, y0, w, h;
+    VkImage img = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    Alloc mem;
+    uint64_t scene = 0, source_scene = 0;
+    VkRect2D source_rect{};
+
+    void invalidate_source(uint64_t scene_id, bool full_area, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+        if (source_scene != scene_id) return;
+        if (full_area || (source_rect.offset.x < x1 && x0 < source_rect.offset.x + (int32_t)source_rect.extent.width &&
+                          source_rect.offset.y < y1 && y0 < source_rect.offset.y + (int32_t)source_rect.extent.height)) {
+            source_scene = 0;
+        }
+    }
+};
 struct DepthTap { VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED; uint64_t scene = 0; };
 struct RImg {
     VkImage img = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE, view2 = VK_NULL_HANDLE, view_srgb = VK_NULL_HANDLE; Alloc mem; VkFormat fmt = VK_FORMAT_UNDEFINED;   /* view2: depth-only view for sampling */

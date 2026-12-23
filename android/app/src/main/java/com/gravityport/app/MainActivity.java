@@ -129,6 +129,8 @@ public class MainActivity extends NativeActivity {
     private native void nativeEndPerformanceCapture(long generation);
     private native int nativeTakePerformanceCapture(long generation, long[] gpu, long[] intervals);
     private native String nativeGraphicsDriver();
+    private native boolean nativeBloomOptimization();
+    private native void nativeSetBloomOptimization(boolean enabled);
     private native void nativeTouchButton(int id, boolean down);
     private native void nativeTouchStick(int which, float x, float y, boolean active);
     private native boolean nativeIsSavePickerPending(long request);
@@ -880,7 +882,8 @@ public class MainActivity extends NativeActivity {
                 getString(R.string.share_performance_csv),
                 "Touch controls: " + touchMode() + "  (tap to change)",
                 getString(R.string.menu_settings),
-                getString(R.string.menu_quit)
+                getString(R.string.menu_quit),
+                "Bloom optimization: " + (nativeBloomOptimization() ? "On" : "Off")
         };
         trackMenuDialog(new AlertDialog.Builder(this)
                 .setTitle(R.string.app_name)
@@ -896,10 +899,22 @@ public class MainActivity extends NativeActivity {
                         case 5: cycleTouchMode(); break;
                         case 6: openSettings(); break;
                         case 7: confirmQuit(); break;
+                        case 8: toggleBloomOptimization(); break;
                         default: break;
                     }
                 })
                 .show());
+    }
+
+    private void toggleBloomOptimization() {
+        boolean enabled = !nativeBloomOptimization();
+        if (BloomOptimization.write(this, enabled)) {
+            nativeSetBloomOptimization(enabled);
+            Toast.makeText(this, enabled ? "Bloom optimization on" : "Bloom optimization off",
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "Could not save bloom optimization", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void trackMenuDialog(AlertDialog dialog) {

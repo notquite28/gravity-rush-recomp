@@ -147,6 +147,7 @@ They are not checked in or built by CMake.
 * Uniform array layout inside a buffer follows `sceGxmSetUniformDataF`: element stride = components*size, padded to 8 bytes for float
   parameters / 4 bytes otherwise (arrays of vec3 therefore have a 16-byte stride); scalars occupy a full 32-bit word.
 * Env: `GR_SHADER_DIR`, `GXM_SCALE`/`GR_SCALE` (render scale, default 2), `GXM_ANISOTROPY` (0, 2, 4, 8, or 16; default 0), `GXM_VALIDATION=1`, `GXM_GPU=<index>`, `GXM_COLOR_LOAD=0` (don't load color at scene start).
+* `GXM_REUSE_BLOOM_CROPS=1` (experimental, default off) reuses unchanged crops of the 768x384 bloom atlas within one scene. Full or overlapping render areas invalidate the copy. Enable `GXM_RENDER_AREA=1` if the host does not enable it already. On Android, Bloom optimization is also available in launcher Graphics and can be changed live in the game menu.
 
 ## 10. Framebuffer fetch (programmable blending) - implemented
 * Fragment modules with JSON `"fb_fetch": true` (runtime fallback if no JSON: GXP flag FRAGCOLOR_USED) declare

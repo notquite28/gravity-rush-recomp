@@ -2141,6 +2141,18 @@ extern "C" void gxm_gpu_timing_end(uint64_t generation);
 extern "C" bool gxm_gpu_timing_take_ns(uint64_t generation, int64_t *span_ns, int64_t *covered_ns);
 extern "C" int gxm_gpu_timing_status();
 extern "C" const char *gxm_gpu_driver_name();
+extern "C" bool gxm_bloom_optimization();
+extern "C" void gxm_set_bloom_optimization(bool enabled);
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_gravityport_app_MainActivity_nativeBloomOptimization(JNIEnv *, jobject) {
+    return gxm_bloom_optimization() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_gravityport_app_MainActivity_nativeSetBloomOptimization(JNIEnv *, jobject, jboolean enabled) {
+    gxm_set_bloom_optimization(enabled == JNI_TRUE);
+}
 
 static jlong begin_performance_capture(bool timestamps) {
     std::lock_guard<std::mutex> transition(g_capture_transition_lock);

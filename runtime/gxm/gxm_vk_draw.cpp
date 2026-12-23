@@ -107,6 +107,8 @@ int g_vis_hold = getenv("GXM_VIS_HOLD") ? atoi(getenv("GXM_VIS_HOLD")) : 2;   /*
 bool g_no_ub_extent = getenv("GXM_NO_UB_EXTENT") != nullptr;   /* debug: ignore the shader JSON used_words (compare/copy the full declared container) */
 bool g_depth_direct = true;   /* GXM_DEPTH_COPY: copy depth textures through the ring */
 bool g_hazard_tracking = false;
+static bool s_reuse_bloom_crops = false;
+static std::atomic<int> s_requested_bloom_mode{-1};
 int g_ub_late = 0;   /* GXM_UB_LATE=1: count uniform buffers whose guest memory changed between the draw and the end of the pass; =2: also re-upload them (GPU-time read, as on the Vita) */
 bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sampling split only cover the rectangle of the draw that caused it (cheaper load/store on tilers) */
 #define TRACE(...) do { if (g_trace) rt_log(RT_LOG_INFO, "GXMT: " __VA_ARGS__); } while (0)
@@ -115,7 +117,21 @@ bool g_render_area = false;   /* GXM_RENDER_AREA=1: passes started by a self-sam
 
 /* ================================================================================================ */
 /* hooks used by gxm_vk_core.cpp                                                                     */
+extern "C" bool gxm_bloom_optimization() {
+    int requested = s_requested_bloom_mode.load(std::memory_order_relaxed);
+    return requested >= 0 ? requested != 0 : env_flag("GXM_REUSE_BLOOM_CROPS", false);
+}
+
+extern "C" void gxm_set_bloom_optimization(bool enabled) {
+    s_requested_bloom_mode.store(enabled ? 1 : 0, std::memory_order_relaxed);
+}
+
 void vkd_init() {
+    int unset = -1;
+    s_requested_bloom_mode.compare_exchange_strong(unset, env_flag("GXM_REUSE_BLOOM_CROPS", false),
+                                                  std::memory_order_relaxed);
+    s_reuse_bloom_crops = gxm_bloom_optimization();
+    GXM_LOGI("bloom optimization: %s", s_reuse_bloom_crops ? "on" : "off");
     g_visforce = getenv("GXM_VIS_FORCE") != nullptr;
     g_depth_direct = getenv("GXM_DEPTH_COPY") == nullptr;
     g_hazard_tracking = getenv("GXM_HAZARD_TRACKING") != nullptr;
@@ -347,7 +363,12 @@ static RImg *find_rt_slow(uint32_t addr, uint32_t *x0, uint32_t *y0) {
     uint32_t bpp = fmt_bpp(best->fmt), pitch = best->vstride * bpp, off = addr - best_base;
     *y0 = off / pitch; *x0 = (off % pitch) / bpp; return best;
 }
-/* copy [x0,y0,w,h] (Vita pixels) of r into a standalone image; the copy is refreshed once per scene (recorded in the upload command buffer) */
+static bool reuse_bloom_crops(const RImg &target) {
+    return s_reuse_bloom_crops && target.vw == 768 && target.vh == 384 &&
+           target.gtype == 0 && target.fmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+}
+
+/* Copy the requested guest rectangle in the upload command buffer, before this render pass. */
 static VkImageView get_crop(RImg *r, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h) {
     const float sc = r->sy, scx = r->sx;
     uint32_t sx = (uint32_t)(x0 * scx), sy = (uint32_t)(y0 * sc), sw = std::min<uint32_t>((uint32_t)ceilf(w * scx), r->w - std::min(sx, r->w)), sh = std::min<uint32_t>((uint32_t)ceilf(h * sc), r->h - std::min(sy, r->h));
@@ -367,7 +388,14 @@ static VkImageView get_crop(RImg *r, uint32_t x0, uint32_t y0, uint32_t w, uint3
         r->crops.push_back(c); cp = &r->crops.back();
         GXM_LOGD("crop of 0x%08x: %u,%u %ux%u (scaled %ux%u)", r->key, x0, y0, w, h, sw, sh);
     }
-    if (cp->scene != S.pass_id) {
+    if (cp->scene == S.pass_id) return cp->view;
+    if (r == S.col && reuse_bloom_crops(*r) && cp->source_scene == S.scene_id) {
+        cp->scene = S.pass_id;
+        return cp->view;
+    }
+    {
+        cp->source_scene = S.scene_id;
+        cp->source_rect = { { (int32_t)sx, (int32_t)sy }, { sw, sh } };
         cp->scene = S.pass_id; g_prof.crop_n++; g_prof.crop_kb += (uint64_t)sw * sh * fmt_bpp(r->fmt) / 1024;
         const VkAccessFlags all_w = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
         VkImageMemoryBarrier b[2];
@@ -500,6 +528,14 @@ static double wide_now() { return rt_time_us() / 1000000.0; }
 static bool wide_ui_screen() { double t = wide_now(); return t - g_comic_t < WIDE_UI_HOLD || t - g_cap_t < WIDE_UI_HOLD; }
 bool vk_begin_scene_impl(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync) {
     if (!V.dev) return false;
+    const bool reuse = gxm_bloom_optimization();
+    if (reuse != s_reuse_bloom_crops) {
+        for (auto &entry : V.colors) {
+            for (auto &crop : entry.second->crops) crop.source_scene = 0;
+        }
+        s_reuse_bloom_crops = reuse;
+        GXM_LOGI("bloom optimization: %s", reuse ? "on" : "off");
+    }
     if (cd.width == 960 && cd.height == 544 && cd.data == 0x71400000u) g_comic_t = wide_now();
     if (cd.data == 0x70000000u || cd.data == 0x70140000u || cd.data == 0x70280000u) { extern void gxm_debug_dump_targets(uint64_t); gxm_debug_dump_targets(V.frame); }   /* debug: dump when the final (display) scene starts */
     S = Scene();
@@ -541,6 +577,12 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
     S.vis_resume = final_scene ? -1 : S.vis_cur;   /* a test cut by a mid-scene split continues in the next piece */
     if (S.vis_cur >= 0) { if (S.vis.back().q != ~0u) vkCmdEndQuery(sl.cb, sl.qpool, (uint32_t)(S.vis.back().q)); S.vis_cur = -1; }
     vkCmdEndRenderPass(sl.cb);
+    if (reuse_bloom_crops(*S.col)) {
+        /* The render area bounds writes by draws as well as attachment load/store operations. */
+        for (auto &crop : S.col->crops) {
+            crop.invalidate_source(S.scene_id, S.area_full, S.area.x0, S.area.y0, S.area.x1, S.area.y1);
+        }
+    }
     if (final_scene && !S.dsamp.empty()) {   /* depth images sampled directly in this scene go back to the attachment layout the render passes expect */
         std::vector<VkImageMemoryBarrier> bb;
         for (RImg *r : S.dsamp) {
