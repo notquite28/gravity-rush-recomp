@@ -2,9 +2,11 @@
 
 This derivative starts from [h5nlol/GRportStaticRecomp](https://github.com/h5nlol/GRportStaticRecomp). See [BUILD.md](BUILD.md) for build and device instructions. Keep APKs and private inputs local.
 
-## Android Adreno 650 diagnostic
+## Android Adreno 6xx framebuffer-fetch diagnostic
 
-The Poco F3 reporter still saw orange holes after the earlier pipeline barrier,
+### Poco F3: orange holes, root cause unconfirmed
+
+The Poco F3 reporter still saw orange holes after the pipeline barrier,
 depth preservation, full render area, and FP16 tests. Their
 [FP16 follow-up](https://github.com/notquite28/gravity-rush-recomp/issues/18#issuecomment-7929295433)
 says Turnip v24 avoids the holes but has minor texture flicker.
@@ -25,15 +27,59 @@ says Turnip v24 avoids the holes but has minor texture flicker.
   fence waits before the present submit also failed. It does not identify
   the draw that caused the loss or prove either switch caused it.
 - The attached logs for the earlier pipeline, render-area, and FP16 tests
-  also show path A. Path B has not been checked against this Poco F3 repro.
-  See the [A/B test guide](BUILD.md#adreno-650-diagnostic-build).
+  also show path A.
 - The signed code-27 framebuffer-fetch APK passed the payload and 16 KB
   alignment checks and matches the code-25 signer and both cache keys.
   On the Android 35 emulator it installed over code 25 without changing
   the app UID or first-install timestamp. The new switch was disabled on
   System driver and enabled after selecting Turnip, without losing its
   saved state. Linux fiber regressions and a 21-frame desktop path-B
-  smoke test passed. Path B is still unverified on the Poco F3.
+  smoke test passed.
+- The [Poco F3 code-27 follow-up](https://github.com/notquite28/gravity-rush-recomp/issues/18#issuecomment-7970132614)
+  still shows orange corruption on Turnip 27 R2 with path B and on TurnipZ
+  v0.5.0 with path B. The R2 barriers-off screenshot also shows holes;
+  its log confirms path A on relaunch, not during that screenshot. None of
+  these three logs shows device loss. The captures do not rank A against B.
+- A Retroid Pocket 6 replay on the same R2 revision showed no holes. A
+  fountain trace checked 11,298 texture-binding resolutions across 144
+  scene starts and found no address match against the active depth/stencil
+  attachment. The fullscreen fog draw (`8373230bf390d23c`) samples depth and
+  stencil after they are detached and blends back into HDR before the main
+  bloom chain. This identifies a capture point, not a cause.
+
+### Combined fetch and LG G8 comparison
+
+[Vita3K+ v1.3](https://github.com/nckstwrt/Vita3K-Plus/blob/v1.3/vita3k/renderer/src/vulkan/scene.cpp#L514-L531)
+uses per-draw fetch barriers alongside rasterization ordering where supported.
+The code-28 source diagnostic adds this combination as opt-in path C. It
+does not change depth or bloom, and it does not reproduce Vita3K+'s optional
+raw HDR input attachment.
+
+On the LG G8 ThinQ (Adreno 640, Android 12), the same Auldnoir fountain
+checkpoint at 30 fps and 2× gave these results:
+
+| Driver | Fetch path | Observed |
+|---|---|---|
+| LG system Qualcomm | B | Black world with HUD visible in two runs; two graphics pipeline creation failures per run. |
+| Turnip 27.0.0 R2 (`2648b2059f`) | A and C | No orange holes in the fountain captures before and after a short camera turn. Both runs reached about 30 fps after loading. |
+| [Turnip 24.1.0 R18 A6xx](https://github.com/K11MCH1/AdrenoToolsDrivers/releases/tag/v24.1.0_R18) (`d17779430f`) | C | No orange holes; one capture showed colored HUD artifacts. Background pipeline compilation contributed to objects appearing after load. |
+
+At 1× and 30 fps, the LG also showed one-frame corruption on a courtyard
+wall with R2 path A, without new pipeline compilation or Vulkan errors
+around the capture. With only **Turnip flicker workaround** enabled
+(`TU_DEBUG=flushall`), the next short courtyard capture showed no obvious
+recurrence and the player reported the flicker stopped. The run dipped
+to about 20–23 fps while moving through town, with longer GPU waits, and
+returned to 30 fps in the courtyard. This is a workaround on the LG, not
+evidence that the two devices have the same bug.
+
+The unsigned ARM64 release APK passed the bootstrap payload audit and 16 KB
+alignment check. The separate debug package exercised the launcher toggle
+and path C on the LG. The 21-frame Vulkan smoke test passed on A, B, and C
+with Lavapipe and on the C-to-B fallback with NVIDIA. For the Poco F3,
+the useful next comparison is A versus C on a device that already
+reproduces the orange holes on A. See the
+[diagnostic guide](BUILD.md#adreno-650-diagnostic-build).
 
 ## Long-session fiber stack leak
 

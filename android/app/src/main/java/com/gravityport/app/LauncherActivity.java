@@ -76,7 +76,7 @@ public class LauncherActivity extends Activity {
     private static final String P_TURNIP_FLUSH_ALL = "turnip_flush_all";
     private static final String P_A650_BARRIER = "a650_cross_pass_barrier";
     private static final String P_A650_LRZ = "a650_fetch_lrz";
-    private static final String P_A650_FBF_BARRIER = "a650_fbf_barrier";
+    private static final String P_A6XX_FBF_COMBINED = "a6xx_fbf_combined";
     private static final String P_GAME_LANGUAGE = "game_language";
     static final String P_TOUCH = "touch_controls";        // "auto" | "on" | "off"
     static final String P_TILT = "slide_tilt_deg";         // gravity slide: roll (degrees) injected at full left-stick while L2+R2 are held
@@ -95,7 +95,7 @@ public class LauncherActivity extends Activity {
     private Button play, chooseSave, chooseDriver, importDriver, fetchDriver;
     private Button importSave, exportSave, buildOnDevice, fasterBuildOnDevice, readyDriverDisclosure;
     private TextView driverStatus, driverInstallStatus;
-    private Switch a650FbfBarrier;
+    private Switch a6xxFbfCombined;
     private Button updateButton;
     private Button importCompiledBuild, exportCompiledBuild;
     private static final java.util.concurrent.atomic.AtomicBoolean BUILD_CACHE_BUSY =
@@ -767,10 +767,9 @@ public class LauncherActivity extends Activity {
             if (BuildConfig.GR_A650_DIAGNOSTIC) {
                 display.addView(toggle("Adreno 650: Wait on pipeline changes", P_A650_BARRIER, false));
                 display.addView(toggle("Adreno 650: Limit fast depth writes (LRZ)", P_A650_LRZ, false));
-                a650FbfBarrier = toggle("Adreno 650: Use framebuffer-fetch barriers", P_A650_FBF_BARRIER, false);
-                display.addView(a650FbfBarrier);
-                hint(display, "Framebuffer-fetch barriers require a custom GPU driver. "
-                        + "Leave the other workarounds off and fully relaunch the game after each change.");
+                a6xxFbfCombined = toggle("Adreno 6xx: Combine framebuffer-fetch barriers and raster order", P_A6XX_FBF_COMBINED, false);
+                display.addView(a6xxFbfCombined);
+                hint(display, "Use a custom Turnip driver. Leave the other workarounds off and fully relaunch the game after each change.");
             }
             refreshDriverSection();
         }
@@ -1378,7 +1377,7 @@ public class LauncherActivity extends Activity {
             String selection = driver == null ? SYSTEM_DRIVER : driver.label();
             if (driverStatus != null) driverStatus.setText(selection);
             if (readyDriverDisclosure != null) readyDriverDisclosure.setText("GPU driver: " + selection);
-            if (a650FbfBarrier != null) a650FbfBarrier.setEnabled(driver != null);
+            if (a6xxFbfCombined != null) a6xxFbfCombined.setEnabled(driver != null);
         }
         if (driverInstallStatus != null) {
             driverInstallStatus.setVisibility(activeDriverInstall == null ? View.GONE : View.VISIBLE);
@@ -1537,7 +1536,7 @@ public class LauncherActivity extends Activity {
         if (BuildConfig.GR_A650_DIAGNOSTIC && customDriver) {
             sb.append("GXM_A650_CROSS_PASS_BARRIER=").append(prefs.getBoolean(P_A650_BARRIER, false) ? 1 : 0).append('\n');
             sb.append("GXM_A650_FETCH_LRZ=").append(prefs.getBoolean(P_A650_LRZ, false) ? 1 : 0).append('\n');
-            if (prefs.getBoolean(P_A650_FBF_BARRIER, false)) sb.append("GXM_FBFETCH=B\n");
+            if (prefs.getBoolean(P_A6XX_FBF_COMBINED, false)) sb.append("GXM_FBFETCH=C\n");
         }
         if (prefs.getBoolean(P_PERF, false)) {
             sb.append("GXM_PROFILE=1\n");
@@ -1872,7 +1871,7 @@ public class LauncherActivity extends Activity {
         buildOnDevice = fasterBuildOnDevice = null;
         importCompiledBuild = exportCompiledBuild = chooseDriver = importDriver = fetchDriver = null;
         driverStatus = driverInstallStatus = progressText = keysLabel = pkgLabel = licLabel = null;
-        a650FbfBarrier = null;
+        a6xxFbfCombined = null;
         progressBar = null;
         zrifField = null;
         startBtn = null;

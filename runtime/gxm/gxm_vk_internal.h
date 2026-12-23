@@ -6,6 +6,7 @@
 
 enum { NUM_SLOTS = 16, RING_BYTES = 128u << 20 };
 enum { MAX_PUSH = 112, QUERY_MAX = 2048 };
+enum { FBF_RASTER_ORDER = 1, FBF_DRAW_BARRIER = 2 };
 
 /* ---- GPU memory sub-allocator ---- */
 struct MemBlock;
@@ -91,7 +92,7 @@ struct VkS {
     bool headless = false;
     bool mali_diag = false;           /* boot option, set before renderer threads start */
     bool a650_cross_pass_barrier = false, a650_fetch_lrz = false;
-    int fbf_mode = 2;                 /* framebuffer fetch path: 1 = rasterization-order attachment access, 2 = self-dependency + by-region barrier */
+    int fbf_mode = FBF_DRAW_BARRIER;
     bool dual_source_requested = false, dual_source_blend = false;
     std::mutex queue_mu;
     /* ring */

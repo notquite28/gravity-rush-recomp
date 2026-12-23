@@ -95,9 +95,11 @@ save APIs. It does not emulate the Vita CPU while you play.
   is the stable APK. It fixes a fallback fiber stack leak and adds an opt-in
   Turnip flicker workaround. Install over the existing app without uninstalling
   or clearing data. See the [changelog](CHANGELOG.md) for test limits.
-- **Adreno 650 on Turnip:** The [framebuffer-fetch diagnostic](BUILD.md#adreno-650-diagnostic-build)
-  is separate from stable. The orange holes in [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18)
-  remain unresolved.
+- **Adreno 6xx on Turnip:** The [source diagnostic](BUILD.md#adreno-650-diagnostic-build)
+  adds combined framebuffer-fetch synchronization. It ran on the LG G8's
+  Adreno 640, but the Poco F3's orange holes in
+  [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18)
+  remain unresolved. See the [device results](PROGRESS.md#android-adreno-6xx-framebuffer-fetch-diagnostic).
 - **Windows is experimental and build-from-source only.** Earlier native desktop builds reached the opening and an early tutorial. This fork has no Windows download, and the current revision has not been verified for Windows gameplay. See the [desktop build guide](BUILD.md#manual-generation-and-windows).
 - The [experimental Apple Silicon macOS bootstrap](BUILD.md#macos-bootstrap) has reached gameplay in an unpublished local build. See the [macOS test results](PROGRESS.md#macos-bootstrap-010) for what was tested.
 - The Android bootstrap's 60 fps patch matches the two measured opening camera intervals at 30 fps. Other gameplay and cutscene timing are not covered by [that replay](meta/fps60_status.md).

@@ -105,10 +105,11 @@ Install over the existing app with the same signing certificate to keep your
 game files, saves, settings, and imported drivers. Don't uninstall or clear
 app data.
 
-To leave `0.4.4-audio-test` or an Adreno 650 diagnostic, download a stable
+To leave `0.4.4-audio-test` or an Adreno 6xx diagnostic, download a stable
 APK with a version code higher than the test build and install it manually.
 Don't uninstall or clear app data. Stable 0.4.5 (code `26`) can replace the
-barrier/LRZ test (code `25`), but not the framebuffer-fetch test (code `27`).
+barrier/LRZ test (code `25`), but not either framebuffer-fetch test (codes
+`27` and `28`).
 If a diagnostic used different cache keys, **Prepare game** rebuilds the
 incompatible parts.
 
@@ -389,8 +390,9 @@ does not cover every cutscene or gameplay physics.
 **Does the Turnip flicker switch fix the orange holes on Adreno 650?**
 No confirmed fix for the holes. The 0.4.5 switch is an opt-in workaround for
 [flickering textures or UI](https://github.com/notquite28/gravity-rush-recomp/issues/17)
-and can lower frame rate. The [separate A650 diagnostic](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test)
-has additional tests for the holes in
+and can lower frame rate. It helped with transient courtyard flicker on the
+LG G8's Adreno 640. The [framebuffer-fetch diagnostic](#adreno-650-diagnostic-build)
+tests the separate orange-corruption report in
 [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
 
 **Why didn't Continue load my imported checkpoint?**
@@ -404,7 +406,8 @@ slots. See [save transfer](#import-and-export-saves).
 If textures flicker with a custom Turnip driver, open **Graphics → Advanced
 display options → GPU driver** and turn on **Turnip flicker workaround**.
 Exit and relaunch the game after changing it. Leave it off unless you see
-flicker: it can reduce frame rate and does not fix the underlying issue.
+flicker: it makes Turnip flush GPU caches after draws and can reduce frame
+rate. Try a lower internal resolution if the slowdown is too noticeable.
 
 To compare, replay the same scene with the same driver, internal resolution,
 and frame rate setting, once with the switch off and once with it on. If
@@ -520,50 +523,55 @@ On Adreno devices that expose the counters to the app, the overlay also shows de
 The [published barrier/LRZ prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-barrier-lrz-test)
 did not fix the orange holes on the Poco F3 in
 [issue #18](https://github.com/notquite28/gravity-rush-recomp/issues/18).
-The next comparison is framebuffer fetch with rasterization-order attachment
-access (path A) versus explicit barriers (path B). The
-[framebuffer-fetch prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-fetch-test)
-adds a launcher switch for path B. To build it from source, use
-`-Pa650Diagnostic=true`:
+The [framebuffer-fetch prerelease](https://github.com/notquite28/gravity-rush-recomp/releases/tag/bootstrap-v0.4.5-a650-fetch-test)
+tested explicit barriers (path B) instead of rasterization order (path A).
+The holes remained. The source diagnostic tests both together (path C).
+On the LG G8's Adreno 640, Turnip v27 R2 rendered the fountain on both A and C,
+but neither run reproduced the holes. The system driver left the 3D world
+black in that test. See the [device results](PROGRESS.md#android-adreno-6xx-framebuffer-fetch-diagnostic).
+Build the diagnostic with `-Pa650Diagnostic=true`:
 
 ```sh
 (cd android && bash ./gradlew assembleRelease -PbootstrapTools="$kit" -Pa650Diagnostic=true)
 apk=/private/output/gravity-rush-bootstrap-a650-diagnostic-arm64.apk
-expected_version_code=27
+expected_version_code=28
 ```
 
 Skip the regular bootstrap build command: it overwrites the unsigned APK
 with the non-diagnostic build. Go straight to
 [Audit and sign a bootstrap APK](#audit-and-sign-a-bootstrap-apk) with the
 variables above and the existing bootstrap update key. Verify version code
-`27` before signing and before distributing.
+`28` before signing and before distributing.
 
 Install the signed APK manually over a previous diagnostic or stable 0.4.5.
-Don't uninstall or clear app data. The published build matches the game and
-shader cache keys of the barrier/LRZ and FP16 tests. Stable 0.4.5 uses a
-different shader key, so expect a shader rebuild when updating from stable.
-Compare both keys before promising cache reuse with a different kit.
+Don't uninstall or clear app data. Compare both cache keys with the installed
+build before promising game or shader cache reuse.
 
 The diagnostic has no in-app update check, and the stable launcher does not
 offer prereleases. To return to stable, install a signed bootstrap APK with
 package `com.gravityport.app.bootstrap`, the same signing certificate, and a
-version code higher than `27`. Stable 0.4.5 (code `26`) is too old.
+version code higher than `28`. Stable 0.4.5 (code `26`) is too old.
 
-Under **Graphics → Advanced display options → GPU driver**, try **Adreno 650:
-Use framebuffer-fetch barriers** off, then on. Keep **Wait on pipeline
+Under **Graphics → Advanced display options → GPU driver**, try **Adreno 6xx:
+Combine framebuffer-fetch barriers and raster order** off, then on. Keep **Wait on pipeline
 changes**, **Limit fast depth writes (LRZ)**, and **Turnip flicker workaround**
 off for both runs. Remove any `GXM_FBFETCH`, `GXM_RENDER_AREA`,
 `GXM_A650_CROSS_PASS_BARRIER`, `GXM_A650_FETCH_LRZ`, or `TU_DEBUG` override
-in `gr_env.txt` before testing with the launcher switch.
+in `gr_env.txt`. Remove `GXM_FBF_DSB` too: eligible draws otherwise use
+dual-source blending rather than the fetch path reported at startup.
 
 Use the same Turnip ZIP, Auldnoir fountain save, camera movement, 30 fps,
 2× resolution, and aspect setting. Fully relaunch between runs. Check
-`framebuffer fetch path: A` with the switch off and `framebuffer fetch path: B`
-with it on. Take screenshots with the FPS overlay and use **Share Log** in
-each run. If the game closes, use **Share game diagnostics** before the next
-launch. The switch requires a custom GPU driver. On the older barrier/LRZ APK,
-setting `GXM_FBFETCH=B` in `gr_env.txt` also selects path B if you can access
-that file.
+`framebuffer fetch path: A` with the switch off and `framebuffer fetch path: C`
+with it on. If the enabled run reports path B, the driver lacks rasterization-order
+access and did not exercise C. Take screenshots with the FPS overlay and use
+**Share Log** in each run. If the game closes, use **Share game diagnostics**
+before the next launch. To repeat the old path-B comparison, set
+`GXM_FBFETCH=B` in `gr_env.txt`.
+
+If C clears the holes, that isolates the combined synchronization change.
+It does not distinguish the per-draw barriers from the synchronization
+added at render-pass start.
 
 #### Mali diagnostic build
 
@@ -786,11 +794,11 @@ Public distribution still requires the corresponding source and notices below.
   status in [README.md](README.md) when they ship. Keep the PC builder
   option separate from the APK notes unless a compatible builder download
   is published alongside it.
-- For the [Adreno 650 diagnostic](#adreno-650-diagnostic-build), use the
-  code-27 signing and audit instructions, not the regular `main` release
-  workflow. Verify the signed candidate's update certificate and both cache
-  keys against the barrier/LRZ test. Keep the release marked as a prerelease and
-  don't set it as latest. Keep issue #18 open until there's an on-device result.
+- For the [Adreno diagnostic](#adreno-650-diagnostic-build), use its own
+  build, audit, and signing instructions, not the regular release workflow.
+  Verify the update certificate and both cache keys. If published, mark it as
+  a prerelease and don't set it as latest. Keep issue #18 open until path C
+  has been tested on hardware that reproduces the orange holes.
 - On the candidate, try **Faster build (4 workers)** from **Prepare game**
   and verify that a later default build returns to two workers. The
   [Retroid timings](PROGRESS.md#four-worker-build-checks) used cached shaders

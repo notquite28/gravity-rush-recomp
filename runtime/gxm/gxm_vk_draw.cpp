@@ -291,7 +291,7 @@ static VkRenderPass get_rp(VkFormat c, VkFormat d, int cl, int dl, bool dstore, 
     VkAttachmentReference cr{ 0, fbf ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }, dr{ 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
     VkAttachmentReference ir{ 0, VK_IMAGE_LAYOUT_GENERAL };
     VkSubpassDescription sp{}; sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sp.colorAttachmentCount = 1; sp.pColorAttachments = &cr; sp.pDepthStencilAttachment = d != VK_FORMAT_UNDEFINED ? &dr : nullptr;
-    if (fbf) { sp.inputAttachmentCount = 1; sp.pInputAttachments = &ir; if (V.fbf_mode == 1) sp.flags = VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT; }
+    if (fbf) { sp.inputAttachmentCount = 1; sp.pInputAttachments = &ir; if (V.fbf_mode & FBF_RASTER_ORDER) sp.flags = VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT; }
     const VkPipelineStageFlags graphics = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     const VkAccessFlags graphics_acc = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     /* Transfer commands only occur outside the graphics subpass. Keep their scope on the external side. */
@@ -300,10 +300,11 @@ static VkRenderPass get_rp(VkFormat c, VkFormat d, int cl, int dl, bool dstore, 
     VkSubpassDependency dep[3]{};
     dep[0].srcSubpass = VK_SUBPASS_EXTERNAL; dep[0].dstSubpass = 0; dep[0].srcStageMask = external; dep[0].srcAccessMask = external_acc; dep[0].dstStageMask = graphics; dep[0].dstAccessMask = graphics_acc;
     /* Make the incoming attachment layout transition visible to framebuffer fetch. */
-    if (V.a650_cross_pass_barrier && fbf) dep[0].dstAccessMask |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+    if (fbf && (V.a650_cross_pass_barrier || V.fbf_mode == (FBF_RASTER_ORDER | FBF_DRAW_BARRIER)))
+        dep[0].dstAccessMask |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
     dep[1].srcSubpass = 0; dep[1].dstSubpass = VK_SUBPASS_EXTERNAL; dep[1].srcStageMask = graphics; dep[1].srcAccessMask = graphics_acc; dep[1].dstStageMask = external; dep[1].dstAccessMask = external_acc;
     VkRenderPassCreateInfo ci{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO }; ci.attachmentCount = na; ci.pAttachments = at; ci.subpassCount = 1; ci.pSubpasses = &sp; ci.dependencyCount = 2; ci.pDependencies = dep;
-    if (fbf && V.fbf_mode == 2) {   /* self-dependency allowing a by-region barrier before each fetch draw */
+    if (fbf && (V.fbf_mode & FBF_DRAW_BARRIER)) {   /* self-dependency allowing a by-region barrier before each fetch draw */
         dep[2].srcSubpass = dep[2].dstSubpass = 0;
         dep[2].srcStageMask = dep[2].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         dep[2].srcAccessMask = dep[2].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
@@ -1121,7 +1122,7 @@ static VkPipeline get_pipeline(Ctx &c, uint32_t prim, bool fp_on, bool fetch, bo
         ba.srcAlphaBlendFactor = af ? bf(bl.alpha_src) : VK_BLEND_FACTOR_ONE; ba.dstAlphaBlendFactor = af ? bf(bl.alpha_dst) : VK_BLEND_FACTOR_ZERO; ba.alphaBlendOp = af ? bo(bl.alpha_func) : VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo cb{ VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO }; cb.attachmentCount = 1; cb.pAttachments = &ba;
-    if (fetch && !dsb && V.fbf_mode == 1) cb.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
+    if (fetch && !dsb && (V.fbf_mode & FBF_RASTER_ORDER)) cb.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
     VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE };
     VkPipelineDynamicStateCreateInfo dy{ VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO }; dy.dynamicStateCount = 6; dy.pDynamicStates = dyn;
     VkGraphicsPipelineCreateInfo gi{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO }; gi.stageCount = ns; gi.pStages = stg; gi.pVertexInputState = &vi; gi.pInputAssemblyState = &ia; gi.pViewportState = &vs;
@@ -1643,7 +1644,7 @@ static int vk_draw_impl(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_d
             /* bind each binding individually (bindings may be sparse) */
             for (uint32_t i = 0; i < nvb; i++) { VkDeviceSize o = vol[i]; vkCmdBindVertexBuffers(cb, vbind[i], 1, &vbl[i], &o); }
         }
-        if (fetch && !dsb && V.fbf_mode == 2) {   /* make previous color writes visible to the input-attachment read of this draw */
+        if (fetch && !dsb && (V.fbf_mode & FBF_DRAW_BARRIER)) {   /* make previous color writes visible to the input-attachment read of this draw */
             VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER }; mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
         }

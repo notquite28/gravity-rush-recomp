@@ -51,8 +51,8 @@ android {
         manifestPlaceholders = [launcherLabel: maliDiagnostic ? '@string/app_name_mali_preview' : '@string/app_name']
         minSdk 29
         targetSdk 35
-        versionCode (a650Diagnostic ? 27 : maliDiagnostic ? 14 : bootstrapTools == null ? 2 : 26)
-        versionName (a650Diagnostic ? '0.4.5-a650-fetch-test'
+        versionCode (a650Diagnostic ? 28 : maliDiagnostic ? 14 : bootstrapTools == null ? 2 : 26)
+        versionName (a650Diagnostic ? '0.4.5-a6xx-fetch-combined-test'
                 : maliDiagnostic ? '0.3.10-mali.2' : bootstrapTools == null ? '0.2.0' : '0.4.5')
 
         ndk {

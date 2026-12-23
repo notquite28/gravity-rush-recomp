@@ -101,11 +101,14 @@ letterboxes the 16:9 picture (widescreen option in the launcher). Controls: touc
   `runtime.log`), and `adb logcat -d -s GravityPort > logcat.txt`; `adb logcat -d | findstr /i "gravityport tombstone DEBUG"`
   also catches native crashes (signal 11 with a tombstone) that never reached our handler.
 - Please also tell us: phone/Android version, whether the picture/sound is right, and the lines
-  `GXM: GPU ...`, `framebuffer fetch path: A|B`, `AAudio stream: ...`, `surface caps: ...` from the log.
+  `GXM: GPU ...`, `Vulkan driver: ...`, `framebuffer fetch path: ...`,
+  `AAudio stream: ...`, `surface caps: ...` from the log.
 
 ### 1.4 Optional knobs: `FILES/gr_env.txt`
 One `KEY=VALUE` per line (`#` comments), applied as environment variables before boot. Useful ones:
-`GR_SCALE=2` render scale (0.5..4, gxm default 2.0 = 1920x1088), `GXM_FBFETCH=A|B` force the framebuffer-fetch path,
+`GR_SCALE=2` render scale (0.5..4, gxm default 2.0 = 1920x1088),
+`GXM_FBFETCH=B` force fetch barriers without rasterization order,
+`GXM_FBFETCH=C` combine fetch barriers and rasterization order when supported,
 `GR_TRACE_IMPORTS=1` (very verbose), `GXM_TRACE=1` (per draw), `GR_LOG_LEVEL=0` (debug), `GR_GYRO_SENS=1.0`,
 `GR_GYRO_INVERT=<mask>`, `GR_ACCEL_SIGN=-1`, `GR_REAR_REGIONS=x0,y0,x1,y1` (screen region acting as the rear touch pad),
 `GR_AUTOTOUCH` / `GR_AUTOPRESS` are desktop-only. Delete the file to go back to defaults.

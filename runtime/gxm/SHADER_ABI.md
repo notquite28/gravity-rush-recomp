@@ -157,7 +157,11 @@ They are not checked in or built by CMake.
   The first fb_fetch draw into a target splits the scene once (end pass, LOAD-continue in the fbf variant); afterwards the hint is remembered per target.
 * Device paths (logged at start: "framebuffer fetch path: ..."): **A** VK_EXT/ARM_rasterization_order_attachment_access when the device exposes it
   (Adreno/Mali): subpass flag + colour-blend flag, no barriers. **B** otherwise (e.g. NVIDIA): subpass self-dependency + a by-region
-  memory barrier before every fb_fetch draw. Set `GXM_FBFETCH=B` to force path B.
+  memory barrier before every fetch draw. `GXM_FBFETCH=B` forces path B.
+  **C** (`GXM_FBFETCH=C`) keeps A's rasterization order and adds B's per-draw
+  barrier. The incoming subpass dependency also covers input-attachment reads
+  after the layout transition. If rasterization-order color access isn't
+  supported, the renderer logs the fallback to B.
 
 ### Optional dual-source variant
 

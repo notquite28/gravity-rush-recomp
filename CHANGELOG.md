@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Android diagnostic build
+
+- **Adreno 6xx: Combine framebuffer-fetch barriers and raster order** tests both
+  together on a custom GPU driver. The switch defaults to off. This is an
+  [issue #18 diagnostic](BUILD.md#adreno-650-diagnostic-build), not a confirmed fix.
+  Android version code: `28`. No release APK has been published for this build.
+
 ### PC builder
 
 - The [builder from source](BUILD.md#build-the-bootstrap-cache-on-a-pc)

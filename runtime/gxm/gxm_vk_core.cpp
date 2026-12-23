@@ -554,12 +554,18 @@ static bool create_device(VkPhysicalDeviceDriverProperties &driver) {
     if (f2.pNext && vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(V.phys, &f2);
     V.have_triangle_fans = !have_portability || portability.triangleFans;
     have_roaa = roaa.rasterizationOrderColorAttachmentAccess == VK_TRUE;
-    const char *force = getenv("GXM_FBFETCH");   /* A = rasterization order, B = barrier */
+    const char *force = getenv("GXM_FBFETCH");   /* A = raster order, B = barriers, C = both */
+    const bool combined_requested = force && (force[0] == 'C' || force[0] == 'c');
     if (force && (force[0] == 'B' || force[0] == 'b')) have_roaa = false;
-    V.fbf_mode = have_roaa ? 1 : 2;
+    const bool combined = combined_requested && have_roaa;
+    V.fbf_mode = (have_roaa ? FBF_RASTER_ORDER : 0) | ((!have_roaa || combined) ? FBF_DRAW_BARRIER : 0);
     if (have_roaa) dev_exts.push_back(roaa_name);
     GXM_LOGI("device caps: api %u.%u.%u driver 0x%x mirrorClampToEdge=%d imageFormatList=%d fillModeNonSolid=%d clipDistance=%d maxStorageBufferRange=%u maxPushConstants=%u maxImageDim2D=%u", VK_VERSION_MAJOR(V.props.apiVersion), VK_VERSION_MINOR(V.props.apiVersion), VK_VERSION_PATCH(V.props.apiVersion), V.props.driverVersion, (int)V.have_mirror_clamp, (int)V.have_fmt_list, (int)V.have_fill_nonsolid, (int)V.have_clip_distance, V.props.limits.maxStorageBufferRange, V.props.limits.maxPushConstantsSize, V.props.limits.maxImageDimension2D);
-    GXM_LOGI("framebuffer fetch path: %s", have_roaa ? "A (rasterization-order attachment access, no barriers)" : "B (self-dependency + by-region barrier before each fb_fetch draw)");
+    if (combined_requested && !combined)
+        GXM_LOGI("framebuffer fetch: path C needs rasterization-order color attachment access; using path B");
+    GXM_LOGI("framebuffer fetch path: %s", combined ? "C (rasterization-order attachment access + by-region barrier before each fb_fetch draw)"
+             : have_roaa ? "A (rasterization-order attachment access, no barriers)"
+                         : "B (self-dependency + by-region barrier before each fb_fetch draw)");
     V.dual_source_requested = vkc_dsb_requested(getenv("GXM_FBF_DSB"));
     const uint32_t dual_src_attachments = V.props.limits.maxFragmentDualSrcAttachments;
     const bool hdr_blend = vkc_format_ok(VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT);
